@@ -6,6 +6,23 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-10-31 — Claude Code — Remote MCP connector for Claude via Funnel (ADR-014, not deployed)
+
+- Why: owner wants Claude (claude.ai) to search and read Metis notes, personal and WORK scope.
+  Claude reaches MCP servers from Anthropic's cloud, so the tailnet is out of reach.
+- `mcp_remote.py`: the existing tool code over streamable HTTP, read-only and limited to
+  `REMOTE_TOOL_NAMES` (knowledge context/search/get/list), behind OAuth (MCP SDK auth routes)
+  whose login checks the owner passphrase via new `AuthenticationService.verify_owner` (extracted
+  from `login`, same throttle, no session). DCR accepts only Claude's callback; 1 h access /
+  30 d rotating refresh tokens, hashes only (`mcp_oauth_*`, migration 0036).
+- Compose `mcp-remote` (profile `remote`, `127.0.0.1:18100`); runbook in `services/mcp/README.md`
+  (Funnel on 443 only, never 8443).
+- Evidence: `tests/test_mcp_remote.py` (full OAuth flow, single-use code, refresh rotation,
+  expiry, tool set), store test on a scratch PostgreSQL 16, and a live run of the server with a
+  real owner login + `tools/list` against that database.
+- Loose ends: owner deploys and enables Funnel; confirm on first connect that claude.ai accepts
+  the dotted tool names.
+
 ## 2026-10-22 — Claude Code — Triage rule: Uber receipts are travel
 
 - Why: owner said Uber receipts should be kept as travel items; qwen flash proposed DISCARD for both

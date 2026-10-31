@@ -51,3 +51,32 @@ private Compose environment. `HERMES_MCP_ACTOR_ID` defaults to `assistant-mcp`;
 set it only in the uncommitted Compose `.env` file when a distinct private
 runtime identity is needed. Do not pass database credentials, API tokens, or
 other secrets to the Hermes MCP configuration.
+
+## Remote connector for Claude (Tailscale Funnel, ADR-014)
+
+`personal_assistant_api.mcp_remote` serves four read-only knowledge tools
+(`assistant.knowledge.context`, `.search`, `.get`, `.list`) over streamable HTTP
+for Claude's custom connectors, behind OAuth whose sign-in page checks the Metis
+owner passphrase. It runs as the opt-in `mcp-remote` Compose service on
+`127.0.0.1:18100` and is published only by Funnel.
+
+Deploy on the Metis server:
+
+1. Make sure the owner account exists (`python -m personal_assistant_api.auth_admin
+   bootstrap` from a TTY, ADR-008). Its username and passphrase are what you type
+   when Claude connects.
+2. Add `METIS_MCP_PUBLIC_URL=https://<machine>.<tailnet>.ts.net` to `.env.production`.
+3. Get this code into `personal-assistant-design-python:latest` the way other API
+   changes ship, then apply the migration:
+   `./prod.sh exec api uv run --no-sync alembic upgrade head` (adds `0036_remote_mcp_oauth`).
+4. Start it: `./prod.sh --profile remote up -d mcp-remote`.
+5. Check `sudo tailscale serve status` shows nothing on port 443, then publish only
+   this service: `sudo tailscale funnel --bg --https=443 http://127.0.0.1:18100`.
+   Never funnel 8443; it carries `/capture`. Funnel must be allowed for this
+   machine in the tailnet policy (`funnel` node attribute).
+6. In Claude, add a custom connector with URL `https://<machine>.<tailnet>.ts.net/mcp`,
+   leave the OAuth client fields empty, and sign in with the owner credentials.
+
+Turn it off with `sudo tailscale funnel --https=443 off` and
+`./prod.sh --profile remote stop mcp-remote`. Revoke every Claude session with
+`UPDATE mcp_oauth_tokens SET revoked_at = now() WHERE revoked_at IS NULL;`.

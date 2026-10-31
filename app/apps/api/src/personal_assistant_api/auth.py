@@ -197,7 +197,10 @@ class AuthenticationService:
         self.repository.prune_login_attempts(username, before, MAX_LOGIN_ATTEMPTS_PER_USERNAME)
         self.repository.prune_login_attempts_globally(MAX_LOGIN_ATTEMPTS_GLOBAL)
 
-    def login(self, username: str, password: str, *, now: datetime | None = None) -> str:
+    def verify_owner(
+        self, username: str, password: str, *, now: datetime | None = None
+    ) -> AuthUser:
+        """Check the owner passphrase under the login throttle; records the attempt only."""
         timestamp = now or _now()
         try:
             normalized = normalize_username(username)
@@ -228,6 +231,11 @@ class AuthenticationService:
         if self.password_hasher.check_needs_rehash(owner.password_hash):
             self.repository.update_password_hash(owner.id, self.password_hasher.hash(password))
         self._record_login_attempt(normalized, timestamp, True)
+        return owner
+
+    def login(self, username: str, password: str, *, now: datetime | None = None) -> str:
+        timestamp = now or _now()
+        owner = self.verify_owner(username, password, now=timestamp)
         token = secrets.token_urlsafe(32)
         self.repository.create_session(
             user_id=owner.id,

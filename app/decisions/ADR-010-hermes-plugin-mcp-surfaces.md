@@ -2,6 +2,7 @@
 
 **Status:** Accepted  
 **Supersedes:** ADR-004 (PWA as Primary Client)
+**Amended by:** ADR-014 (read-only remote MCP connector for Claude via Tailscale Funnel)
 
 ## Decision
 

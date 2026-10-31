@@ -331,3 +331,22 @@ def test_argon2_verify_and_rehash_updates_outdated_verifier():
         "owner", "a sufficiently long passphrase", now=datetime(2026, 8, 26, tzinfo=UTC)
     )
     assert not auth.password_hasher.check_needs_rehash(repo.user.password_hash)
+
+
+def test_verify_owner_checks_the_passphrase_with_the_throttle_but_opens_no_session():
+    repo = MemoryRepository()
+    auth = service(repo)
+    auth.bootstrap("owner", "a sufficiently long passphrase")
+    now = datetime(2026, 10, 31, tzinfo=UTC)
+
+    owner = auth.verify_owner("OWNER", "a sufficiently long passphrase", now=now)
+    assert owner.username == "owner"
+    assert repo.sessions == {}
+    assert repo.attempts[-1] == ("owner", now, True)
+
+    for _ in range(5):
+        with pytest.raises(CredentialError):
+            auth.verify_owner("owner", "wrong password here", now=now)
+    with pytest.raises(CredentialError):
+        auth.verify_owner("owner", "a sufficiently long passphrase", now=now)
+    assert repo.sessions == {}
