@@ -170,3 +170,19 @@ the saved text is placed above the unsaved text for review. The box is never re-
 drafts are kept per day in localStorage; closing the window / reloading asks first. No schema change.
 Tests: `ui/desktop/e2e/rw5.test.js` (scratch DB only). Rollback:
 `cp run-ui.sh.pre-dailynote-20261031 run-ui.sh && bash run-ui.sh` (image `pre-dailynote-20261031`).
+
+### Today window: completable priorities (2026-10-31, image `metis-ui-test:priorities-20261031`)
+
+The Today window's Priorities (the day's morning snapshot `metadata.priorities` of real task ids, with
+live done-state from `GET /daily`) were plain text, while the "Due today" list below had checkboxes.
+Each priority now has the same checkbox, wired to the same handler as the task list: check =
+`POST /tasks/{id}/complete`, uncheck (undo) = `PATCH /tasks/{id} {status: READY}`. Recurring tasks get
+the same "schedules the next occurrence" confirm (the task is looked up via `GET /desktop/entity/{id}`
+when it is not in a loaded list); done recurring/cancelled tasks are not reopened here, as in the task
+list. Completed priorities stay listed, checked and struck through (the snapshot shows done-state live);
+the Due today list drops them as before. Any task toggle now also invalidates the `daily` cache, and a
+redraw that arrives while one is in flight is no longer dropped, so both lists stay in sync. The classic
+Daily page already had a ○ "Mark done" button per priority and is unchanged. Frontend only, no schema or
+backend change. Tests: `ui/desktop/e2e/rw6.test.js` (scratch DB only), `shots.js` (screenshots, read-only).
+Rollback: `cp run-ui.sh.pre-priorities-20261031 run-ui.sh && bash run-ui.sh` (image `dailynote-20261031`,
+also tagged `pre-priorities-20261031`).

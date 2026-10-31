@@ -18,14 +18,29 @@ function taskRow(t,opts={}){
 }
 const TASKS_BY_ID=new Map();
 async function setTaskDone(id,done){
-  const t=TASKS_BY_ID.get(id)||{title:nodeInfo('task:'+id).label};
+  let t=TASKS_BY_ID.get(id);
+  // Today-window priorities come from the daily snapshot (id/title only): look the task up first so the
+  // recurring confirm and the reopen guards below behave exactly as for rows from the task lists.
+  if(!t||!('recurrence_rule' in t)){
+    try{const e=(await get('/desktop/entity/'+id)).entity||{};t={id,title:e.label||(t&&t.title)||nodeInfo('task:'+id).label,status:e.status,recurrence_rule:e.recurrence_rule||null};}
+    catch(e){t=t||{title:nodeInfo('task:'+id).label};}
+  }
   if(done&&t.recurrence_rule&&!confirm(`"${t.title}" is recurring. Completing it schedules the next occurrence. Continue?`)){emit('tasks');return;}
+  if(!done&&(t.recurrence_rule||String(t.status||'').toUpperCase()==='CANCELLED')){toast('recurring/cancelled tasks are reopened from the classic view','err');emit('tasks');return;}
   try{
     if(done)await post('/tasks/'+id+'/complete',{});
     else await patch('/tasks/'+id,{status:'READY'});
     toast((done?'✓ done: ':'reopened: ')+trunc(t.title,60));
   }catch(e){toast('task update failed: '+e.message,'err');}
-  invalidate('tasks:','counts','ent:');emit('tasks');loadCounts().catch(()=>{});
+  invalidate('tasks:','counts','ent:','daily');emit('tasks');loadCounts().catch(()=>{});
+}
+// Priority row in the Today window: same checkbox (data-toggle -> setTaskDone) as taskRow; done-state is
+// the live one from GET /daily (priorities[].done), so completed priorities stay listed, checked and struck through.
+function prioRow(p){
+  const t=TASKS_BY_ID.get(String(p.id)),done=!!p.done,rec=!!(t&&t.recurrence_rule),dis=done&&rec,title=pick(p);
+  return `<div class="row${done?' done':''}"><input type="checkbox" class="cb" data-toggle="${esc(p.id)}" ${done?'checked':''} ${dis?'disabled title="recurring tasks are reopened from the classic view"':''} aria-label="Mark ${esc(title)} ${done?'not done':'done'}">
+    <span class="tt" data-open="task:${esc(p.id)}">${esc(title)}${rec?' <span class="faint" title="recurring">↻</span>':''}</span>
+    ${p.when?`<span class="due"${p.overdue&&!done?' style="color:var(--danger)"':''}>${esc(p.when)}</span>`:''}</div>`;
 }
 function wireTasks(root){
   root.addEventListener('change',e=>{const c=e.target.closest('[data-toggle]');if(!c)return;c.disabled=true;setTaskDone(c.dataset.toggle,c.checked);});
@@ -39,9 +54,9 @@ function onBus(names,fn){names.forEach(n=>bus.addEventListener(n,fn));return()=>
 function buildToday(body){
   const root=h(`<div class="scroll pad today"><div class="tdA">${loadingHTML}</div><div class="tdN" hidden></div><div class="tdB"></div></div>`);body.appendChild(root);wireTasks(root);
   const A=$('.tdA',root),B=$('.tdB',root),dn=dailyNotes($('.tdN',root));
-  let busy=false;
+  let busy=false,again=false;
   const draw=async()=>{
-    if(busy)return;busy=true;
+    if(busy){again=true;return;}busy=true;again=false;
     try{
       const [d,tk,wx]=await Promise.all([cached('daily',60000,()=>get('/daily')),loadTasks('view=today').then(track),loadWeather().catch(()=>null)]);
       await loadCounts().catch(()=>{});
@@ -50,7 +65,7 @@ function buildToday(body){
       dn.load(d);
       A.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${wx&&wx.available?wxLine(wx):'<span class="faint" title="'+esc(wx&&wx.reason||'weather unavailable')+'">weather unavailable</span>'} · <span class="faint">${esc(fmtClock())} CT</span></div>${d.one_thing?`<div class="wx">one thing: ${esc(trunc(pick(d.one_thing),120))}</div>`:''}</div></div>
        <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const past=hm&&hm<nowHM;return `<div class="ev${past?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:'<div class="faint">no meetings today</div>'}`;
-      B.innerHTML=`${pr.length?`<h3 class="sec">Priorities</h3><div class="rows">${pr.slice(0,8).map(p=>`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
+      B.innerHTML=`${pr.length?`<h3 class="sec">Priorities</h3><div class="rows prio">${pr.slice(0,8).map(p=>p&&p.id?prioRow(p):`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
        <h3 class="sec">Due today · ${tk.length}</h3><div class="rows">${tk.slice(0,12).map(t=>taskRow(t)).join('')||'<div class="faint">nothing due today</div>'}</div>
        ${tk.length>12?`<div class="faint" style="margin-top:4px"><span class="lnk" data-openapp="tasks">${tk.length-12} more in Tasks →</span></div>`:''}
        <h3 class="sec">At a glance</h3><div class="muted">${c.open_tasks??'?'} open tasks · ${c.waiting??0} waiting · <span class="lnk" data-openapp="inbox">${(c.inbox||0)+(r.proposals||0)} to triage</span> · <span class="lnk" data-openapp="grooming">${r.grooming||0} grooming</span> · ${c.documents??'?'} notes · ${c.tags??'?'} tags</div>
@@ -58,7 +73,7 @@ function buildToday(body){
        ${d.digest?`<details class="digest"><summary class="sec">Daily digest</summary><div class="doc">${md(String(d.digest))}</div></details>`:''}
        ${d.quiz&&d.quiz.question?`<details class="digest"><summary class="sec">Quiz</summary><p>${esc(d.quiz.question)}</p><details><summary class="faint">answer</summary><p>${esc(d.quiz.answer||'')}</p></details></details>`:''}`;
     }catch(e){A.innerHTML=errHTML(e,true);B.innerHTML='';}
-    finally{busy=false;}
+    finally{busy=false;if(again)setTimeout(draw,0);}
   };
   root.addEventListener('click',e=>{const a=e.target.closest('[data-openapp]');if(a)openWin(a.dataset.openapp);if(e.target.closest('[data-act="retry"]')){invalidate('daily');draw();}});
   draw();const t=setInterval(()=>{invalidate('daily','wx');draw();},300000);
