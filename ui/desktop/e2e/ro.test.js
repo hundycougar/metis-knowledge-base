@@ -1,7 +1,7 @@
 // Read-only staging (prod data, DB session forced read-only, staging-only login): 127.0.0.1:8788
 const {chromium}=require('playwright-core');const fs=require('fs');
 const BASE=process.env.BASE||'http://127.0.0.1:8788';const OUT='/workspace/metis-desktop-prod/';
-const PW=fs.readFileSync('/workspace/metis-desktop2-build/.stage.password','utf8').trim();
+const PW=fs.readFileSync('/workspace/metis-desktop3-build/.stage.password','utf8').trim();
 let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++;};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{

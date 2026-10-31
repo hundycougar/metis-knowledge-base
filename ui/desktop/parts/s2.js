@@ -112,6 +112,9 @@ function restoreWin(w){
 }
 function closeWin(w){
   if(!w||!WM.wins.has(w.key))return;
+  if(w.api&&w.api.dirty&&w.api.dirty()){ // note editor with unsaved edits
+    if(w.min)restoreWin(w);focusWin(w,false);
+    if(!confirm(`“${w.title}” has unsaved edits. Close it and discard them?`))return;}
   WM.wins.delete(w.key);
   if(w.api&&w.api.destroy)w.api.destroy();
   w.el.classList.remove('opening');w.el.classList.add('closing');setTimeout(()=>w.el.remove(),220);
@@ -362,6 +365,8 @@ function loadLayout(){
   layoutReady=true;saveNow();
 }
 function resetLayout(){
+  const dw=[...WM.wins.values()].filter(w=>w.api&&w.api.dirty&&w.api.dirty());
+  if(dw.length&&!confirm(`${dw.length} window${dw.length>1?'s have':' has'} unsaved note edits. Reset the layout and discard them?`))return;
   restoring=true;
   [...WM.wins.values()].forEach(w=>{WM.wins.delete(w.key);if(w.api&&w.api.destroy)w.api.destroy();w.el.remove();});
   WM.active=null;

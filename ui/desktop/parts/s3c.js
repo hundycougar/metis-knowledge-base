@@ -160,8 +160,8 @@ async function itemDoc(id){
     const n=(await get('/note/'+uuid)).note;remember(id,'note',n.title);
     let src=n.content_markdown||'';const cut=src.length>80000;if(cut)src=src.slice(0,80000);
     if(!/^#\s/.test(src))src='# '+n.title+'\n'+src;
-    return{title:n.title,html:`<div class="doc"><div class="meta">${badge('note')}<span class="faint">${esc(n.document_type||'')} · ${esc(shortId(id))}</span></div>${md(src)}${cut?'<p class="faint">… truncated — open in the classic Knowledge page for the full text</p>':''}
-      <div class="meta" style="margin-top:12px">${tagChips(n.tags)}</div><div class="meta">${mapBtn}</div>${await linkedSection(id)}</div>`};
+    return{title:n.title,html:`<div class="doc"><div class="meta">${badge('note')}<span class="faint">${esc(n.document_type||'')} · ${esc(shortId(id))}</span></div>${md(src)}${cut?'<p class="faint">… preview truncated — ✎ edit note shows the full text</p>':''}
+      <div class="meta" style="margin-top:12px">${tagChips(n.tags)}</div><div class="meta"><button class="btn" data-editnote="${esc(uuid)}">✎ edit note${draftGet(uuid)?' <span class="faint">(unsaved draft)</span>':''}</button>${mapBtn}</div>${await linkedSection(id)}</div>`};
   }
   if(type==='person'){
     const p=(await get('/person/'+uuid)).person;remember(id,'person',p.display_name);
@@ -208,43 +208,56 @@ function wireItem(root){
 }
 function buildItem(body,w,id){
   const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
-  let editing=false,cur=null;
+  let editing=false,cur=null,ned=null;
   const draw=async()=>{if(editing)return;cur=(async()=>{try{const d=await itemDoc(id);if(editing)return;root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}})();return cur;};
-  const edit=async()=>{if(!id.startsWith('task:')||editing)return;editing=true;
+  const edit=async()=>{if(editing)return;
+    if(id.startsWith('note:')){editing=true;ned={};root.classList.add('editing');
+      try{await noteEditor(root,id.slice(5),{onDone:()=>{editing=false;ned=null;root.classList.remove('editing');draw();},onDirty:d=>w.el.classList.toggle('dirty',d)},ned);}
+      catch(e){editing=false;ned=null;root.classList.remove('editing');root.innerHTML=errHTML(e,true);}
+      return;}
+    if(!id.startsWith('task:'))return;editing=true;
     try{await taskEditor(root,id.slice(5),()=>{editing=false;draw();});}catch(e){editing=false;root.innerHTML=errHTML(e,true);}};
   wireTasks(root);
   root.addEventListener('click',e=>{
     if(e.target.closest('[data-act="retry"]')){editing=false;draw();return;}
     const ed=e.target.closest('[data-edit]');if(ed&&!ed.closest('.tedit')){e.stopPropagation();edit();return;}
+    if(e.target.closest('[data-editnote]')){e.stopPropagation();edit();return;}
     const d=e.target.closest('[data-done]');if(d){d.disabled=true;setTaskDone(d.dataset.done,true);return;}
     const r=e.target.closest('[data-reopen]');if(r){r.disabled=true;setTaskDone(r.dataset.reopen,false);}
   },true);
   draw();const un=onBus(['tasks'],()=>{if(id.startsWith('task:')||id.startsWith('p:')||id.startsWith('proj:')){invalidate('ent:');draw();}});
-  return{destroy:un,edit};
+  const un2=onBus(['notes-changed'],ev=>{if(id==='note:'+(ev.detail&&ev.detail.id))draw();});
+  return{destroy:()=>{un();un2();if(ned&&ned.destroy)ned.destroy();},edit,dirty:()=>!!(ned&&ned.dirty&&ned.dirty()),flush:()=>ned&&ned.flush&&ned.flush()};
 }
 
 /* ================= notes ================= */
-function buildNotes(body){
+function buildNotes(body,w){
   const root=h(`<div class="notes"><div class="list"><input placeholder="filter · Enter = full-text search" aria-label="Filter notes"><div class="lis">${loadingHTML}</div></div><div class="scroll pad view"><div class="empty">select a note</div></div></div>`);body.appendChild(root);
   wireItem(root);
-  const lis=$('.lis',root),view=$('.view',root),f=$('input',root);let cur=null,all=[],found=null;
+  const lis=$('.lis',root),view=$('.view',root),f=$('input',root);let cur=null,all=[],found=null,ned=null;
+  const leaveEditor=()=>{if(ned&&ned.dirty&&ned.dirty()&&!confirm('This note has unsaved edits. Discard them?'))return false;if(ned&&ned.destroy)ned.destroy();ned=null;view.classList.remove('editing');w.el.classList.remove('dirty');return true;};
+  const editCur=async()=>{if(!cur||ned)return;const id=cur;ned={};view.classList.add('editing');
+    try{await noteEditor(view,id,{onDone:()=>{ned=null;view.classList.remove('editing');w.el.classList.remove('dirty');if(cur===id)show(id,true);},onDirty:d=>w.el.classList.toggle('dirty',d)},ned);}
+    catch(e){ned=null;view.classList.remove('editing');view.innerHTML=errHTML(e);}};
   const drawList=()=>{
     const q=f.value.toLowerCase().trim();
     const list=found||all.filter(n=>!q||(n.title+' '+(n.tags||[]).join(' ')+' '+(n.document_type||'')).toLowerCase().includes(q));
     lis.innerHTML=(found?`<div class="faint" style="padding:6px 8px">${found.length} search results · <span class="lnk" data-clear="1">clear</span></div>`:'')+
       list.slice(0,300).map(n=>`<div class="li${n.id===cur?' on':''}" data-sel="${esc(n.id)}" tabindex="0"><span class="tdot" style="background:${TYPE_COLOR.note}"></span> ${esc(n.title)}<small>${esc(n.document_type||'')} ${esc(fmtShortDate(new Date(n.updated_at||Date.now())))} ${(n.tags||[]).slice(0,3).map(t=>'#'+esc(t)).join(' ')}</small></div>`).join('')||'<div class="empty">no notes match</div>';
   };
-  const show=async id=>{cur=id;drawList();view.innerHTML=loadingHTML;
+  const show=async(id,force)=>{if(!force&&id===cur&&ned)return;if(!leaveEditor())return;cur=id;drawList();view.innerHTML=loadingHTML;
     try{const d=await itemDoc('note:'+id);if(cur!==id)return;view.innerHTML=d.html+`<div class="meta" style="margin-top:12px"><button class="btn" data-open="note:${esc(id)}">↗ open in own window</button></div>`;}catch(e){view.innerHTML=errHTML(e);}};
   lis.addEventListener('click',e=>{if(e.target.closest('[data-clear]')){found=null;f.value='';drawList();return;}const s=e.target.closest('[data-sel]');if(s)show(s.dataset.sel);});
+  view.addEventListener('click',e=>{if(e.target.closest('[data-editnote]')){e.stopPropagation();editCur();}},true);
   lis.addEventListener('dblclick',e=>{const s=e.target.closest('[data-sel]');if(s)openWin('item','note:'+s.dataset.sel);});
   lis.addEventListener('keydown',e=>{const s=e.target.closest('[data-sel]');if(s&&e.key==='Enter')show(s.dataset.sel);});
   f.oninput=()=>{found=null;drawList();};
   f.addEventListener('keydown',async e=>{if(e.key!=='Enter'||!f.value.trim())return;
     try{const r=await post('/search',{query:f.value.trim(),mode:'hybrid',limit:30}).catch(()=>post('/search',{query:f.value.trim(),mode:'lexical',limit:30}));
       found=(r.results||[]).map(x=>({id:x.document_id,title:x.title,document_type:x.match_type,tags:[]}));found.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(err){toast(err.message,'err');}});
-  (async()=>{try{all=(await cached('notes',60000,()=>get('/notes'))).notes||[];all.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(e){lis.innerHTML=errHTML(e);}})();
-  return{};
+  const loadList=async()=>{try{all=(await cached('notes',60000,()=>get('/notes'))).notes||[];all.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(e){lis.innerHTML=errHTML(e);}};
+  loadList();const un=onBus(['notes-changed'],ev=>{invalidate('notes');loadList();const id=ev.detail&&ev.detail.id;if(id&&id===cur&&!ned)show(id,true);});
+  return{destroy:()=>{un();if(ned&&ned.destroy)ned.destroy();},dirty:()=>!!(ned&&ned.dirty&&ned.dirty()),flush:()=>ned&&ned.flush&&ned.flush()};
 }
 
 /* ================= grooming (port of the classic Review › Grooming cards) ================= */

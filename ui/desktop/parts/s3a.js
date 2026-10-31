@@ -124,7 +124,7 @@ function buildTerminal(body,w){
           if(t&&t.id){rememberTask(t);print(`<span class="ok">✓</span> created task <span class="lnk" data-open="task:${esc(t.id)}">${esc(shortId('task:'+t.id))}</span> ${esc(trunc(title,80))}`);}else print('<span class="ok">✓</span> task created');
           invalidate('tasks:','counts');emit('tasks');loadCounts().catch(()=>{});}
         else{const r=await post('/notes',{title,content_markdown:text?text+'\n':'# '+title+'\n',tags:[]});const id=r.id||(r.note&&r.note.id)||r.document_id;
-          if(id){remember('note:'+id,'note',title);print(`<span class="ok">✓</span> created note <span class="lnk" data-open="note:${esc(id)}">${esc(shortId('note:'+id))}</span> ${esc(trunc(title,80))} <span class="faint">· edit the text in the classic Knowledge page</span>`);}else print('<span class="ok">✓</span> note created');
+          if(id){remember('note:'+id,'note',title);print(`<span class="ok">✓</span> created note <span class="lnk" data-open="note:${esc(id)}">${esc(shortId('note:'+id))}</span> ${esc(trunc(title,80))} <span class="faint">· open it and ✎ edit note to change the text</span>`);}else print('<span class="ok">✓</span> note created');
           invalidate('counts');loadCounts().catch(()=>{});}
       }};
       print(`<span class="warn">?</span> create ${esc(what)}? type <span class="acc">y</span> to confirm, anything else cancels`);

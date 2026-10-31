@@ -9,6 +9,9 @@ classic UI's existing endpoints only.
 * ``GET /desktop/graph?id=...``: the neighbourhood of one node for the mind map (tags,
   relationships, task people/projects), capped per request.
 * ``GET /desktop/entity/{id}``: one task, project, memory, knowledge item, concept or area.
+* ``GET /desktop/note/{id}`` and ``/desktop/note/{id}/version``: a note plus its ``updated_at``
+  version stamp for the desktop note editor's conflict check (the save itself uses the classic
+  ``PATCH /note/{id}`` and ``PUT /note/{id}/tags`` endpoints).
 * ``GET /desktop/jobs``: real background-job status: cron run results (the ``=== <start> rc=N``
   lines that run-job.sh writes; job output is never read), agent jobs, LLM activity by purpose,
   nudges and grooming runs, plus each job's schedule parsed from the crontab (read-only mount;
@@ -307,6 +310,50 @@ def entity(ident: str) -> dict[str, object]:
     return {"entity": {"id": ident, "node": _node_id(kind, ident), "type": kind,
                        "updated_at": _iso(head[0]["updated_at"]), **out,
                        "tags": [t["name"] for t in tags]}}
+
+
+# ---------------------------------------------------------------- note (editor snapshot)
+
+_NOTE_HEAD = (
+    "select k.id, k.title, k.document_type, k.content_hash, e.updated_at"
+    " from knowledge_documents k join entities e on e.id=k.id"
+    " where k.id=%(id)s and e.archived_at is null"
+)
+
+
+@router.get("/note/{ident}")
+def note(ident: str) -> dict[str, object]:
+    """One note for the desktop editor: title, type, Markdown, tags and the version stamp.
+
+    ``updated_at`` (entities.updated_at, bumped by every knowledge_document update) is what the
+    editor compares before saving, so a note changed elsewhere is never overwritten. Unlike the
+    classic ``GET /note/{id}`` this does not record an open. Saves go through the classic
+    ``PATCH /note/{id}`` and ``PUT /note/{id}/tags`` endpoints.
+    """
+    ident = _uuid(ident)
+    rows = _read(
+        "select k.id, k.title, k.document_type, k.content_hash, k.content_markdown, e.updated_at,"
+        " coalesce((select array_agg(t.name order by t.name) from entity_tags et"
+        "  join tags t on t.id=et.tag_id where et.entity_id=k.id), '{}') as tags"
+        " from knowledge_documents k join entities e on e.id=k.id"
+        " where k.id=%(id)s and e.archived_at is null", {"id": ident}
+    )
+    if not rows:
+        raise HTTPException(404, "note not found")
+    row = rows[0]
+    out = _clean({k: v for k, v in row.items() if k != "tags"})
+    out["tags"] = list(row["tags"] or [])
+    return {"note": out}
+
+
+@router.get("/note/{ident}/version")
+def note_version(ident: str) -> dict[str, object]:
+    """Just the version stamp (updated_at, content_hash, title) for the pre-save conflict check."""
+    ident = _uuid(ident)
+    rows = _read(_NOTE_HEAD, {"id": ident})
+    if not rows:
+        raise HTTPException(404, "note not found")
+    return {"version": _clean(rows[0])}
 
 
 # ---------------------------------------------------------------- jobs

@@ -52,7 +52,7 @@ function tagPicker(initial){
     else if(e.key==='Escape'){e.stopPropagation();open=false;menu.hidden=true;}
     else if(e.key==='Backspace'&&!text&&chosen.length){chosen.pop();drawChips();}};
   drawChips();
-  return{el,value:()=>{leftover();return chosen.slice();}};
+  return{el,value:()=>{leftover();return chosen.slice();},peek:()=>chosen.slice(),pending:()=>!!text.trim()};
 }
 const PRESETS=[['Low',20],['Normal',50],['High',75],['Critical',95]];
 const presetOf=v=>v==null?50:PRESETS.reduce((a,b)=>Math.abs(b[1]-v)<Math.abs(a[1]-v)?b:a)[1];

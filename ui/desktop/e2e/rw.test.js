@@ -1,6 +1,6 @@
 // Write tests against the SCRATCH DB (assistant_groomtest) staging on 127.0.0.1:8789 only.
 const {chromium}=require('playwright-core');const fs=require('fs');
-const BASE='http://127.0.0.1:8789';const PW=fs.readFileSync('/workspace/metis-desktop2-build/.stage.password','utf8').trim();
+const BASE='http://127.0.0.1:8789';const PW=fs.readFileSync('/workspace/metis-desktop3-build/.stage.password','utf8').trim();
 let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++;};const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
  const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});

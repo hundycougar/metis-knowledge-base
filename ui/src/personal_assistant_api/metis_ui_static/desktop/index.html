@@ -461,6 +461,34 @@ select.in{background:var(--win-solid)}
 .card .acts .del{margin-left:auto;color:#ff8a8a!important}
 .mm .node.grpnode .main{stroke-dasharray:4 3;fill-opacity:.07}
 .mm .node.grpnode .lab{font-style:italic}
+.nedit{display:flex;flex-direction:column;gap:9px;min-height:100%;position:relative}
+.nedit label{display:grid;gap:4px;font-size:11px;font-weight:600;color:var(--faint);letter-spacing:.04em;text-transform:uppercase}
+.nedit .ndirty{color:var(--warn);font-size:11.5px;font-weight:600}
+.nedit .nbar{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.nedit .seg{display:inline-flex;gap:0}.nedit .seg .btn{border-radius:0;margin:0}.nedit .seg .btn:first-child{border-radius:8px 0 0 8px}.nedit .seg .btn:last-child{border-radius:0 8px 8px 0}
+.nedit .seg .btn.on{background:rgba(var(--acc-rgb),.18);border-color:rgba(var(--acc-rgb),.55);color:var(--acc)}
+.nedit .npanes{flex:1;display:grid;grid-template-columns:1fr;gap:10px;min-height:300px}
+.nedit[data-mode="split"] .npanes{grid-template-columns:1fr 1fr}
+.nedit .nbody{min-height:300px;height:100%;resize:none;font:12.5px/1.55 var(--mono);tab-size:4;white-space:pre-wrap}
+.nedit .npre{display:none;overflow:auto;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.12);min-height:300px}
+.nedit[data-mode="split"] .npre,.nedit[data-mode="preview"] .npre{display:block}
+.nedit[data-mode="preview"] .nbody{display:none}
+.nedit .nbanner{padding:8px 10px;border:1px solid rgba(var(--acc-rgb),.35);border-radius:9px;background:rgba(var(--acc-rgb),.08);font-size:12.5px}
+.nedit .nbanner .acts{display:inline-flex;gap:6px;margin-left:8px}
+.nedit .warn{color:var(--warn)}
+.nedit .nconfirm{position:absolute;inset:0;z-index:30;display:flex;align-items:flex-start;justify-content:center;padding:18px 8px;background:rgba(6,8,14,.62);backdrop-filter:blur(2px)}
+.nedit .ncbox{width:min(760px,100%);max-height:100%;overflow:auto;background:var(--win-solid);border:1px solid var(--line2);border-radius:12px;padding:14px 16px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.nedit .ncbox h3{margin:0 0 10px;font-size:15px}
+.nedit .nconflict{border-color:var(--warn)}.nedit .nconflict h3{color:var(--warn)}
+.nedit .ncrow{display:grid;grid-template-columns:62px 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+.nedit .ncrow>b{color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.04em;padding-top:2px}
+.nedit .dadd{color:#7ee2a8}.nedit .ddel{color:#ff9a9a}
+.nedit .chip.dadd{border-color:rgba(126,226,168,.4)}.nedit .chip.ddel{border-color:rgba(255,154,154,.4)}
+.nedit .ndiff{font:11.5px/1.5 var(--mono);background:rgba(0,0,0,.3);border:1px solid var(--line);padding:8px 10px;border-radius:8px;max-height:260px;overflow:auto;margin:8px 0 0;white-space:pre-wrap;word-break:break-word}
+.nedit .ndiff span{display:block}
+.win.dirty .ttl::before{content:'● ';color:var(--warn)}
+body.mobile .nedit[data-mode="split"] .npanes{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+.nedit [hidden]{display:none!important}
 </style>
 </head>
 <body data-theme="hub">
@@ -779,6 +807,9 @@ function restoreWin(w){
 }
 function closeWin(w){
   if(!w||!WM.wins.has(w.key))return;
+  if(w.api&&w.api.dirty&&w.api.dirty()){ // note editor with unsaved edits
+    if(w.min)restoreWin(w);focusWin(w,false);
+    if(!confirm(`“${w.title}” has unsaved edits. Close it and discard them?`))return;}
   WM.wins.delete(w.key);
   if(w.api&&w.api.destroy)w.api.destroy();
   w.el.classList.remove('opening');w.el.classList.add('closing');setTimeout(()=>w.el.remove(),220);
@@ -1029,6 +1060,8 @@ function loadLayout(){
   layoutReady=true;saveNow();
 }
 function resetLayout(){
+  const dw=[...WM.wins.values()].filter(w=>w.api&&w.api.dirty&&w.api.dirty());
+  if(dw.length&&!confirm(`${dw.length} window${dw.length>1?'s have':' has'} unsaved note edits. Reset the layout and discard them?`))return;
   restoring=true;
   [...WM.wins.values()].forEach(w=>{WM.wins.delete(w.key);if(w.api&&w.api.destroy)w.api.destroy();w.el.remove();});
   WM.active=null;
@@ -1222,7 +1255,7 @@ function buildTerminal(body,w){
           if(t&&t.id){rememberTask(t);print(`<span class="ok">✓</span> created task <span class="lnk" data-open="task:${esc(t.id)}">${esc(shortId('task:'+t.id))}</span> ${esc(trunc(title,80))}`);}else print('<span class="ok">✓</span> task created');
           invalidate('tasks:','counts');emit('tasks');loadCounts().catch(()=>{});}
         else{const r=await post('/notes',{title,content_markdown:text?text+'\n':'# '+title+'\n',tags:[]});const id=r.id||(r.note&&r.note.id)||r.document_id;
-          if(id){remember('note:'+id,'note',title);print(`<span class="ok">✓</span> created note <span class="lnk" data-open="note:${esc(id)}">${esc(shortId('note:'+id))}</span> ${esc(trunc(title,80))} <span class="faint">· edit the text in the classic Knowledge page</span>`);}else print('<span class="ok">✓</span> note created');
+          if(id){remember('note:'+id,'note',title);print(`<span class="ok">✓</span> created note <span class="lnk" data-open="note:${esc(id)}">${esc(shortId('note:'+id))}</span> ${esc(trunc(title,80))} <span class="faint">· open it and ✎ edit note to change the text</span>`);}else print('<span class="ok">✓</span> note created');
           invalidate('counts');loadCounts().catch(()=>{});}
       }};
       print(`<span class="warn">?</span> create ${esc(what)}? type <span class="acc">y</span> to confirm, anything else cancels`);
@@ -1592,7 +1625,7 @@ function tagPicker(initial){
     else if(e.key==='Escape'){e.stopPropagation();open=false;menu.hidden=true;}
     else if(e.key==='Backspace'&&!text&&chosen.length){chosen.pop();drawChips();}};
   drawChips();
-  return{el,value:()=>{leftover();return chosen.slice();}};
+  return{el,value:()=>{leftover();return chosen.slice();},peek:()=>chosen.slice(),pending:()=>!!text.trim()};
 }
 const PRESETS=[['Low',20],['Normal',50],['High',75],['Critical',95]];
 const presetOf=v=>v==null?50:PRESETS.reduce((a,b)=>Math.abs(b[1]-v)<Math.abs(a[1]-v)?b:a)[1];
@@ -1660,6 +1693,140 @@ function wxLine(w){
   return `<span class="wxnow" title="${esc(w.location)} · ${esc(w.source)}${w.observed_at?' · observed '+esc(String(w.observed_at).slice(11,16))+' CT':''}${w.stale?' · (cached, service unreachable)':''}${(w.days||[])[1]?' · tomorrow '+esc(w.days[1].summary)+' '+r(w.days[1].high_f)+'°/'+r(w.days[1].low_f)+'°':''}">${esc(w.location.replace(', FL',''))} ${r(c.temp_f)}°F · ${esc(c.summary)}${d.high_f!=null?` · H ${r(d.high_f)}° L ${r(d.low_f)}°`:''}${d.precip_prob?` · ${r(d.precip_prob)}% rain`:''}</span>`;
 }
 function untilTxt(iso){const s=(new Date(iso)-Date.now())/1000;if(s<60)return Math.max(0,Math.round(s))+'s';if(s<5400)return Math.round(s/60)+'m';if(s<172800)return Math.round(s/3600)+'h';return Math.round(s/86400)+'d';}
+
+/* ================= phase 3: note editor =================
+   Saves through the classic Knowledge page's endpoints only: PATCH /note/{id} {title?, content_markdown?}
+   and PUT /note/{id}/tags {tags} (harness ops update_note / set_note_tags -> KnowledgeService, audited as
+   HERMES/dashboard). Only changed fields are sent, after a confirm step that shows the changes. Before
+   writing, the note's version (entities.updated_at) is re-read from GET /desktop/note/{id}/version; if it
+   moved since the editor opened, nothing is written and the editor offers copy + reload. No deletes. */
+const put=(p,b)=>send('PUT',p,b);
+const nlNorm=s=>String(s==null?'':s).replace(/\r\n?/g,'\n');
+const NOTE_DRAFT='metis.desktop.notedraft.';
+const draftGet=id=>{try{return JSON.parse(localStorage.getItem(NOTE_DRAFT+id)||'null');}catch(e){return null;}};
+const draftPut=(id,d)=>{try{localStorage.setItem(NOTE_DRAFT+id,JSON.stringify(d));}catch(e){}};
+const draftDrop=id=>{try{localStorage.removeItem(NOTE_DRAFT+id);}catch(e){}};
+function lineDiff(a,b){ // line diff for the confirm view (LCS on the changed middle; counts-only beyond ~600x600)
+  const A=a.split('\n'),B=b.split('\n');let p=0;
+  while(p<A.length&&p<B.length&&A[p]===B[p])p++;
+  let s=0;while(s<A.length-p&&s<B.length-p&&A[A.length-1-s]===B[B.length-1-s])s++;
+  const a2=A.slice(p,A.length-s),b2=B.slice(p,B.length-s),n=a2.length,m=b2.length,ops=[];
+  if(n*m<=360000){
+    const W=m+1,L=new Uint16Array((n+1)*W);
+    for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)L[i*W+j]=a2[i]===b2[j]?L[(i+1)*W+j+1]+1:Math.max(L[(i+1)*W+j],L[i*W+j+1]);
+    let i=0,j=0;while(i<n||j<m){
+      if(i<n&&j<m&&a2[i]===b2[j]){ops.push([' ',a2[i],p+i+1]);i++;j++;}
+      else if(j<m&&(i>=n||L[i*W+j+1]>=L[(i+1)*W+j])){ops.push(['+',b2[j],p+j+1]);j++;}
+      else{ops.push(['-',a2[i],p+i+1]);i++;}}
+  }else{a2.forEach((l,i)=>ops.push(['-',l,p+i+1]));b2.forEach((l,j)=>ops.push(['+',l,p+j+1]));}
+  return{ops,added:ops.filter(o=>o[0]==='+').length,removed:ops.filter(o=>o[0]==='-').length};
+}
+function diffHTML(d,max=80){
+  const rows=d.ops.filter(o=>o[0]!==' ');
+  return `<pre class="ndiff">${rows.slice(0,max).map(o=>`<span class="${o[0]==='+'?'dadd':'ddel'}">${o[0]} ${esc(String(o[2]).padStart(4))}  ${esc(o[1].length>220?o[1].slice(0,219)+'…':o[1])||' '}</span>`).join('\n')}${rows.length>max?`\n<span class="faint">… ${rows.length-max} more changed lines</span>`:''}</pre>`;
+}
+async function noteEditor(root,uuid,{onDone,onDirty}={},ctl={}){
+  root.innerHTML=loadingHTML;
+  const [snap]=await Promise.all([get('/desktop/note/'+uuid),loadTags().catch(()=>[])]);const n=snap.note;
+  // o = the saved version this editor is editing against (moves forward after a successful save)
+  const o={title:n.title||'',content:nlNorm(n.content_markdown),tags:(n.tags||[]).map(t=>String(t).toLowerCase()).sort(),updated_at:n.updated_at};
+  let mode=localStorage.getItem('metis.desktop.notemode')||'write',busy=false,dead=false,lastDirty=false;
+  root.innerHTML=`<form class="nedit" autocomplete="off" novalidate>
+    <div class="meta">${badge('note')}<span class="faint">editing · ${esc(n.document_type||'NOTE')} · ${esc(shortId('note:'+uuid))} · saved ${esc(fmtWhen(o.updated_at))}</span><span class="ndirty" hidden>● unsaved</span></div>
+    <div class="nbanner" hidden></div>
+    <label>Title<input class="in" name="title" required></label>
+    <div class="nbar"><span class="seg" role="tablist" aria-label="Editor mode">${['write','split','preview'].map(m=>`<button type="button" class="btn" data-mode="${m}" role="tab">${m}</button>`).join('')}</span><span class="faint ncount"></span></div>
+    <div class="npanes"><textarea class="in nbody" name="content" spellcheck="true" aria-label="Note content (Markdown)"></textarea><div class="doc npre" aria-label="Preview"></div></div>
+    <label>Tags<span class="tpslot"></span></label>
+    <div class="faint nmeta">type <b>${esc(n.document_type||'NOTE')}</b> (not editable here: the notes API only edits title, text and tags)</div>
+    <div class="faint nmsg" role="status" style="font-size:12px;min-height:16px"></div>
+    <div class="acts"><button class="btn pri" type="submit" data-act="review">review &amp; save…</button><button class="btn ghost" type="button" data-act="cancel">cancel</button></div>
+    <div class="nconfirm" hidden></div></form>`;
+  const f=$('form',root),ti=f.elements.title,ta=f.elements.content,pre=$('.npre',f),msg=$('.nmsg',f),ban=$('.nbanner',f),cf=$('.nconfirm',f),cnt=$('.ncount',f);
+  ti.value=o.title;ta.value=o.content;
+  let tp=tagPicker(o.tags);$('.tpslot',f).appendChild(tp.el);
+  const diff=(final)=>{const out={};const t=ti.value.trim();if(t!==o.title)out.title=t;
+    const c=nlNorm(ta.value);if(c!==o.content)out.content_markdown=c;
+    const tg=(final?tp.value():tp.peek()).slice().sort();if(tg.join('\n')!==o.tags.join('\n'))out.tags=tg;return out;};
+  const dirty=()=>!dead&&(Object.keys(diff(false)).length>0||tp.pending());
+  const keepDraft=()=>{const d=diff(false);if(Object.keys(d).length)draftPut(uuid,{base_updated_at:o.updated_at,title:ti.value,content:nlNorm(ta.value),tags:tp.peek(),saved_at:new Date().toISOString()});else draftDrop(uuid);};
+  let dt=0,pt=0;
+  const changed=()=>{const d=dirty();$('.ndirty',f).hidden=!d;if(d!==lastDirty){lastDirty=d;onDirty&&onDirty(d);}clearTimeout(dt);dt=setTimeout(keepDraft,400);
+    cnt.textContent=nlNorm(ta.value).split('\n').length+' lines · '+ta.value.length.toLocaleString()+' chars';
+    if(mode!=='write'){clearTimeout(pt);pt=setTimeout(()=>{pre.innerHTML=md(ta.value)||'<p class="faint">nothing to preview</p>';},150);}};
+  const setMode=m=>{mode=m;try{localStorage.setItem('metis.desktop.notemode',m);}catch(e){}f.dataset.mode=m;
+    f.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('on',b.dataset.mode===m);b.setAttribute('aria-selected',b.dataset.mode===m);});
+    if(m!=='write')pre.innerHTML=md(ta.value)||'<p class="faint">nothing to preview</p>';};
+  setMode(mode);
+  f.addEventListener('input',changed);
+  new MutationObserver(changed).observe($('.tpbox',f),{childList:true}); // tag chips added/removed
+  const closeConfirm=()=>{cf.hidden=true;cf.innerHTML='';f.classList.remove('confirming');};
+  // a draft left behind by a reload / sign-out
+  const dr=draftGet(uuid);
+  if(dr&&(dr.title!==o.title||dr.content!==o.content||(dr.tags||[]).slice().sort().join('\n')!==o.tags.join('\n'))){
+    const stale=dr.base_updated_at!==o.updated_at;ban.hidden=false;
+    ban.innerHTML=`<b>Unsaved draft</b> from ${esc(fmtWhen(dr.saved_at))} found for this note.${stale?' <span class="warn">The note has changed since that draft was started, so saving it will be refused as a conflict — copy what you need.</span>':''}
+      <span class="acts"><button type="button" class="btn" data-act="restore">restore draft</button><button type="button" class="btn ghost" data-act="dropdraft">discard draft</button></span>`;
+  }else if(dr)draftDrop(uuid);
+  const conflict=v=>{cf.hidden=false;f.classList.add('confirming');
+    cf.innerHTML=`<div class="ncbox nconflict" role="alertdialog" aria-label="Conflict"><h3>⚠ Not saved: this note changed since you opened it</h3>
+      <p class="muted">You were editing the version saved ${esc(fmtWhen(o.updated_at))}. It was changed ${esc(fmtWhen(v.updated_at))}${v.title!==o.title?` (title now “${esc(trunc(v.title,80))}”)`:''}. Your edits were <b>not</b> written, so nothing was overwritten.</p>
+      <p class="muted">Copy your text, then reload the latest version and re-apply your changes.</p>
+      <div class="acts"><button type="button" class="btn" data-act="copy">copy my text</button><button type="button" class="btn pri" data-act="reload">reload latest (discard my edits)</button><button type="button" class="btn ghost" data-act="back">back to editing</button></div></div>`;};
+  const review=()=>{
+    if(busy)return;const d=diff(true);changed();
+    if(!ti.value.trim()&&o.title){msg.textContent='A note needs a title (clearing it is not allowed here).';ti.focus();return;}
+    if(!nlNorm(ta.value).trim()){msg.textContent='A note needs content (the API rejects an empty note).';ta.focus();return;}
+    const keys=Object.keys(d);if(!keys.length){msg.textContent='nothing changed';return;}
+    msg.textContent='';const rows=[];
+    if('title' in d)rows.push(`<div class="ncrow"><b>Title</b><div><span class="ddel">${esc(o.title)||'<i>(none)</i>'}</span> → <span class="dadd">${esc(d.title)}</span></div></div>`);
+    if('content_markdown' in d){const ld=lineDiff(o.content,d.content_markdown);
+      rows.push(`<div class="ncrow"><b>Text</b><div>+${ld.added} / −${ld.removed} lines · ${o.content.length.toLocaleString()} → ${d.content_markdown.length.toLocaleString()} chars${diffHTML(ld)}</div></div>`);}
+    if('tags' in d){const add=d.tags.filter(t=>!o.tags.includes(t)),rem=o.tags.filter(t=>!d.tags.includes(t));
+      rows.push(`<div class="ncrow"><b>Tags</b><div>${add.map(t=>`<span class="chip dadd">+ #${esc(t)}</span>`).join(' ')} ${rem.map(t=>`<span class="chip ddel">− #${esc(t)}</span>`).join(' ')}</div></div>`);}
+    cf.hidden=false;f.classList.add('confirming');
+    cf.innerHTML=`<div class="ncbox" role="dialog" aria-label="Confirm changes"><h3>Save ${keys.length} change${keys.length>1?'s':''} to “${esc(trunc(o.title,70))}”?</h3>${rows.join('')}
+      <p class="faint" style="font-size:11.5px">Only the fields above are sent (${'title' in d||'content_markdown' in d?'PATCH /note':''}${('title' in d||'content_markdown' in d)&&'tags' in d?' + ':''}${'tags' in d?'PUT /note/…/tags':''}). The save is refused if the note changed since ${esc(fmtWhen(o.updated_at))}.${'content_markdown' in d?' Edited text is re-chunked; the embedder re-indexes it for semantic search within a few minutes.':''}</p>
+      <div class="acts"><button type="button" class="btn pri" data-act="confirm">confirm save</button><button type="button" class="btn ghost" data-act="back">back to editing</button></div></div>`;
+    cf.scrollIntoView({block:'nearest'});cf.firstElementChild.scrollIntoView({block:'start'});$('[data-act="confirm"]',cf).focus({preventScroll:true});
+    cf._diff=d;};
+  const save=async d=>{busy=true;const b=$('[data-act="confirm"]',cf);if(b){b.disabled=true;b.textContent='saving…';}
+    let textSaved=false;
+    try{
+      const v=(await get('/desktop/note/'+uuid+'/version')).version;
+      if(v.updated_at!==o.updated_at){busy=false;conflict(v);return;}
+      if('title' in d||'content_markdown' in d){const body={};if('title' in d)body.title=d.title;if('content_markdown' in d)body.content_markdown=d.content_markdown;
+        await patch('/note/'+uuid,body);textSaved=true;if('title' in d)o.title=d.title;if('content_markdown' in d)o.content=d.content_markdown;}
+      if('tags' in d){await put('/note/'+uuid+'/tags',{tags:d.tags});o.tags=d.tags.slice();}
+      draftDrop(uuid);dead=true;onDirty&&onDirty(false);remember('note:'+uuid,'note',o.title);
+      invalidate('notes','graph:','tags','counts','ent:');if('tags' in d)loadTags().catch(()=>{});emit('notes-changed',{id:uuid});
+      toast('✓ note saved: '+trunc(o.title,60));busy=false;onDone&&onDone(true);
+    }catch(err){busy=false;
+      if(textSaved){ // title/text went in, tags did not: move the baseline so a retry only sends the tags
+        try{o.updated_at=(await get('/desktop/note/'+uuid+'/version')).version.updated_at;}catch(e){}
+        closeConfirm();msg.innerHTML=`<span class="warn">Title/text saved, but the tags were not: ${esc(err.message)}. Review &amp; save again to retry the tags.</span>`;changed();return;}
+      if(b){b.disabled=false;b.textContent='confirm save';}
+      const e=$('.ncerr',cf)||cf.firstElementChild.appendChild(h('<p class="ncerr warn"></p>'));e.textContent='Save failed, nothing changed: '+err.message;}};
+  const reload=async()=>{dead=true;draftDrop(uuid);onDirty&&onDirty(false);try{await noteEditor(root,uuid,{onDone,onDirty},ctl);}catch(e){root.innerHTML=errHTML(e,true);}};
+  f.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act],[data-mode]');if(!b)return;
+    if(b.dataset.mode){setMode(b.dataset.mode);return;}
+    const a=b.dataset.act;
+    if(a==='cancel'){if(dirty()&&!confirm('Discard your unsaved edits to this note?'))return;dead=true;draftDrop(uuid);onDirty&&onDirty(false);onDone&&onDone(false);}
+    else if(a==='back')closeConfirm();
+    else if(a==='confirm'){if(cf._diff)save(cf._diff);}
+    else if(a==='copy'){const t=ti.value+'\n\n'+ta.value;try{await navigator.clipboard.writeText(t);toast('copied your title + text');}catch(e){ta.focus();ta.select();toast('select-all done — press Ctrl+C to copy','err');}}
+    else if(a==='reload'){if(confirm('Reload the latest version? Your unsaved edits in this editor will be discarded.'))reload();}
+    else if(a==='restore'){const d=draftGet(uuid);if(d){ti.value=d.title||'';ta.value=d.content||'';const old=tp.el;tp=tagPicker(d.tags||[]);old.replaceWith(tp.el);new MutationObserver(changed).observe($('.tpbox',f),{childList:true});o.updated_at=d.base_updated_at||o.updated_at;}ban.hidden=true;changed();}
+    else if(a==='dropdraft'){draftDrop(uuid);ban.hidden=true;}
+  });
+  f.addEventListener('submit',ev=>{ev.preventDefault();review();});
+  f.addEventListener('keydown',ev=>{if((ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='s'){ev.preventDefault();if(!cf.hidden&&cf._diff&&!$('.nconflict',cf))save(cf._diff);else review();}
+    else if(ev.key==='Escape'&&!cf.hidden){ev.stopPropagation();closeConfirm();}});
+  changed();ta.focus();ta.setSelectionRange(0,0);ta.scrollTop=0;
+  return Object.assign(ctl,{dirty,destroy:()=>{if(!dead){dead=true;clearTimeout(dt);draftDrop(uuid);}},flush:()=>{if(!dead){clearTimeout(dt);keepDraft();}}});
+}
+function anyDirty(){return [...WM.wins.values()].filter(w=>w.api&&w.api.dirty&&w.api.dirty());}
+window.addEventListener('beforeunload',e=>{const d=anyDirty();if(d.length){d.forEach(w=>w.api.flush&&w.api.flush());e.preventDefault();e.returnValue='';}});
 
 /* ================= shared bits for the data windows ================= */
 const pick=o=>o==null?'':typeof o==='string'?o:(o.title||o.text||o.label||o.name||o.summary||'');
@@ -1823,8 +1990,8 @@ async function itemDoc(id){
     const n=(await get('/note/'+uuid)).note;remember(id,'note',n.title);
     let src=n.content_markdown||'';const cut=src.length>80000;if(cut)src=src.slice(0,80000);
     if(!/^#\s/.test(src))src='# '+n.title+'\n'+src;
-    return{title:n.title,html:`<div class="doc"><div class="meta">${badge('note')}<span class="faint">${esc(n.document_type||'')} · ${esc(shortId(id))}</span></div>${md(src)}${cut?'<p class="faint">… truncated — open in the classic Knowledge page for the full text</p>':''}
-      <div class="meta" style="margin-top:12px">${tagChips(n.tags)}</div><div class="meta">${mapBtn}</div>${await linkedSection(id)}</div>`};
+    return{title:n.title,html:`<div class="doc"><div class="meta">${badge('note')}<span class="faint">${esc(n.document_type||'')} · ${esc(shortId(id))}</span></div>${md(src)}${cut?'<p class="faint">… preview truncated — ✎ edit note shows the full text</p>':''}
+      <div class="meta" style="margin-top:12px">${tagChips(n.tags)}</div><div class="meta"><button class="btn" data-editnote="${esc(uuid)}">✎ edit note${draftGet(uuid)?' <span class="faint">(unsaved draft)</span>':''}</button>${mapBtn}</div>${await linkedSection(id)}</div>`};
   }
   if(type==='person'){
     const p=(await get('/person/'+uuid)).person;remember(id,'person',p.display_name);
@@ -1871,43 +2038,56 @@ function wireItem(root){
 }
 function buildItem(body,w,id){
   const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
-  let editing=false,cur=null;
+  let editing=false,cur=null,ned=null;
   const draw=async()=>{if(editing)return;cur=(async()=>{try{const d=await itemDoc(id);if(editing)return;root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}})();return cur;};
-  const edit=async()=>{if(!id.startsWith('task:')||editing)return;editing=true;
+  const edit=async()=>{if(editing)return;
+    if(id.startsWith('note:')){editing=true;ned={};root.classList.add('editing');
+      try{await noteEditor(root,id.slice(5),{onDone:()=>{editing=false;ned=null;root.classList.remove('editing');draw();},onDirty:d=>w.el.classList.toggle('dirty',d)},ned);}
+      catch(e){editing=false;ned=null;root.classList.remove('editing');root.innerHTML=errHTML(e,true);}
+      return;}
+    if(!id.startsWith('task:'))return;editing=true;
     try{await taskEditor(root,id.slice(5),()=>{editing=false;draw();});}catch(e){editing=false;root.innerHTML=errHTML(e,true);}};
   wireTasks(root);
   root.addEventListener('click',e=>{
     if(e.target.closest('[data-act="retry"]')){editing=false;draw();return;}
     const ed=e.target.closest('[data-edit]');if(ed&&!ed.closest('.tedit')){e.stopPropagation();edit();return;}
+    if(e.target.closest('[data-editnote]')){e.stopPropagation();edit();return;}
     const d=e.target.closest('[data-done]');if(d){d.disabled=true;setTaskDone(d.dataset.done,true);return;}
     const r=e.target.closest('[data-reopen]');if(r){r.disabled=true;setTaskDone(r.dataset.reopen,false);}
   },true);
   draw();const un=onBus(['tasks'],()=>{if(id.startsWith('task:')||id.startsWith('p:')||id.startsWith('proj:')){invalidate('ent:');draw();}});
-  return{destroy:un,edit};
+  const un2=onBus(['notes-changed'],ev=>{if(id==='note:'+(ev.detail&&ev.detail.id))draw();});
+  return{destroy:()=>{un();un2();if(ned&&ned.destroy)ned.destroy();},edit,dirty:()=>!!(ned&&ned.dirty&&ned.dirty()),flush:()=>ned&&ned.flush&&ned.flush()};
 }
 
 /* ================= notes ================= */
-function buildNotes(body){
+function buildNotes(body,w){
   const root=h(`<div class="notes"><div class="list"><input placeholder="filter · Enter = full-text search" aria-label="Filter notes"><div class="lis">${loadingHTML}</div></div><div class="scroll pad view"><div class="empty">select a note</div></div></div>`);body.appendChild(root);
   wireItem(root);
-  const lis=$('.lis',root),view=$('.view',root),f=$('input',root);let cur=null,all=[],found=null;
+  const lis=$('.lis',root),view=$('.view',root),f=$('input',root);let cur=null,all=[],found=null,ned=null;
+  const leaveEditor=()=>{if(ned&&ned.dirty&&ned.dirty()&&!confirm('This note has unsaved edits. Discard them?'))return false;if(ned&&ned.destroy)ned.destroy();ned=null;view.classList.remove('editing');w.el.classList.remove('dirty');return true;};
+  const editCur=async()=>{if(!cur||ned)return;const id=cur;ned={};view.classList.add('editing');
+    try{await noteEditor(view,id,{onDone:()=>{ned=null;view.classList.remove('editing');w.el.classList.remove('dirty');if(cur===id)show(id,true);},onDirty:d=>w.el.classList.toggle('dirty',d)},ned);}
+    catch(e){ned=null;view.classList.remove('editing');view.innerHTML=errHTML(e);}};
   const drawList=()=>{
     const q=f.value.toLowerCase().trim();
     const list=found||all.filter(n=>!q||(n.title+' '+(n.tags||[]).join(' ')+' '+(n.document_type||'')).toLowerCase().includes(q));
     lis.innerHTML=(found?`<div class="faint" style="padding:6px 8px">${found.length} search results · <span class="lnk" data-clear="1">clear</span></div>`:'')+
       list.slice(0,300).map(n=>`<div class="li${n.id===cur?' on':''}" data-sel="${esc(n.id)}" tabindex="0"><span class="tdot" style="background:${TYPE_COLOR.note}"></span> ${esc(n.title)}<small>${esc(n.document_type||'')} ${esc(fmtShortDate(new Date(n.updated_at||Date.now())))} ${(n.tags||[]).slice(0,3).map(t=>'#'+esc(t)).join(' ')}</small></div>`).join('')||'<div class="empty">no notes match</div>';
   };
-  const show=async id=>{cur=id;drawList();view.innerHTML=loadingHTML;
+  const show=async(id,force)=>{if(!force&&id===cur&&ned)return;if(!leaveEditor())return;cur=id;drawList();view.innerHTML=loadingHTML;
     try{const d=await itemDoc('note:'+id);if(cur!==id)return;view.innerHTML=d.html+`<div class="meta" style="margin-top:12px"><button class="btn" data-open="note:${esc(id)}">↗ open in own window</button></div>`;}catch(e){view.innerHTML=errHTML(e);}};
   lis.addEventListener('click',e=>{if(e.target.closest('[data-clear]')){found=null;f.value='';drawList();return;}const s=e.target.closest('[data-sel]');if(s)show(s.dataset.sel);});
+  view.addEventListener('click',e=>{if(e.target.closest('[data-editnote]')){e.stopPropagation();editCur();}},true);
   lis.addEventListener('dblclick',e=>{const s=e.target.closest('[data-sel]');if(s)openWin('item','note:'+s.dataset.sel);});
   lis.addEventListener('keydown',e=>{const s=e.target.closest('[data-sel]');if(s&&e.key==='Enter')show(s.dataset.sel);});
   f.oninput=()=>{found=null;drawList();};
   f.addEventListener('keydown',async e=>{if(e.key!=='Enter'||!f.value.trim())return;
     try{const r=await post('/search',{query:f.value.trim(),mode:'hybrid',limit:30}).catch(()=>post('/search',{query:f.value.trim(),mode:'lexical',limit:30}));
       found=(r.results||[]).map(x=>({id:x.document_id,title:x.title,document_type:x.match_type,tags:[]}));found.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(err){toast(err.message,'err');}});
-  (async()=>{try{all=(await cached('notes',60000,()=>get('/notes'))).notes||[];all.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(e){lis.innerHTML=errHTML(e);}})();
-  return{};
+  const loadList=async()=>{try{all=(await cached('notes',60000,()=>get('/notes'))).notes||[];all.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(e){lis.innerHTML=errHTML(e);}};
+  loadList();const un=onBus(['notes-changed'],ev=>{invalidate('notes');loadList();const id=ev.detail&&ev.detail.id;if(id&&id===cur&&!ned)show(id,true);});
+  return{destroy:()=>{un();if(ned&&ned.destroy)ned.destroy();},dirty:()=>!!(ned&&ned.dirty&&ned.dirty()),flush:()=>ned&&ned.flush&&ned.flush()};
 }
 
 /* ================= grooming (port of the classic Review › Grooming cards) ================= */
