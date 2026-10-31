@@ -430,6 +430,37 @@ details.digest{margin-top:10px}details.digest summary{cursor:pointer}
 .mm .node.morenode .main{stroke-dasharray:3 3}
 .lnk{cursor:pointer}
 .ol.pending{opacity:.6}
+/* ---------- phase 2 ---------- */
+.chip.tag{max-width:220px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:middle}
+.row .chip.tag{max-width:150px}
+.links button{min-width:0}.links button>*{overflow:hidden;text-overflow:ellipsis}
+.doc h1{overflow-wrap:anywhere}
+.row .ed{border:0;background:none;color:var(--faint);cursor:pointer;font-size:13px;padding:0 4px;border-radius:6px;flex:none}
+.row .ed:hover{color:var(--acc);background:var(--hover)}
+.wx .wxnow{white-space:normal}
+.tedit{display:grid;gap:10px}
+.tedit label{display:grid;gap:4px;font-size:11px;font-weight:600;color:var(--faint);letter-spacing:.04em;text-transform:uppercase}
+.tedit .trow{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.in{width:100%;min-height:30px;padding:5px 9px;border-radius:8px;border:1px solid var(--line2);background:rgba(0,0,0,.2);color:var(--text);font:inherit;font-size:13px;text-transform:none;letter-spacing:0;font-weight:400;box-sizing:border-box}
+textarea.in{resize:vertical;min-height:80px;line-height:1.45}
+select.in{background:var(--win-solid)}
+.in:focus{outline:none;border-color:var(--acc)}
+.tp{position:relative;text-transform:none;letter-spacing:0;font-weight:400}
+.tpbox{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-height:32px;padding:4px 6px;border-radius:8px;border:1px solid var(--line2);background:rgba(0,0,0,.2)}
+.tpbox:focus-within{border-color:var(--acc)}
+.tpin{flex:1;min-width:90px;border:0;background:none;color:var(--text);font:inherit;font-size:13px;outline:none;height:22px}
+.tpchip{display:inline-flex;align-items:center;gap:4px;max-width:220px;font-size:12px;padding:1px 4px 1px 9px;border-radius:999px;border:1px solid rgba(var(--acc-rgb),.3);color:var(--acc);background:rgba(var(--acc-rgb),.12)}
+.tpchip .tpn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpchip .tpx{cursor:pointer;opacity:.7;padding:0 4px;border-radius:999px}.tpchip .tpx:hover{opacity:1;background:rgba(var(--acc-rgb),.2)}
+.tpmenu{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;max-height:230px;overflow:auto;background:var(--win-solid);border:1px solid var(--line2);border-radius:9px;padding:4px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.tpopt{padding:5px 9px;border-radius:6px;font-size:12.5px;cursor:pointer;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tpopt.hi,.tpopt:hover{background:var(--hover)}
+.tpopt.near{color:var(--warn)}
+.card .fileas{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--faint)}
+.card .fileas .ptitle{flex:1;min-width:160px;height:28px;min-height:28px}
+.card .acts .del{margin-left:auto;color:#ff8a8a!important}
+.mm .node.grpnode .main{stroke-dasharray:4 3;fill-opacity:.07}
+.mm .node.grpnode .lab{font-style:italic}
 </style>
 </head>
 <body data-theme="hub">
@@ -504,7 +535,7 @@ function toast(msg,kind){const t=h(`<div class="toast${kind==='err'?' terr':''}"
 let authLost=false;
 function onAuthLost(){
   if(authLost)return;authLost=true;
-  const o=h(`<div id="authGone" role="alertdialog"><div><b>Signed out</b><p>Your Metis session has ended.</p><a class="btn pri" href="/login">Sign in again</a></div></div>`);
+  const o=h(`<div id="authGone" role="alertdialog"><div><b>Signed out</b><p>Your Metis session has ended.</p><a class="btn pri" href="/login?next=/desktop">Sign in again</a></div></div>`);
   document.body.appendChild(o);
 }
 async function api(path,opts={}){
@@ -866,7 +897,7 @@ const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',
 function renderLauncher(){
   const c=COUNTS||{};
   launcher.innerHTML=`<div class="lhead"><div class="av">M</div><div><b>Metis</b> <span class="beta">beta</span><div>${COUNTS?`${c.documents??'?'} notes · ${c.open_tasks??'?'} open tasks · ${c.tags??TAGLIST.length} tags`:'loading…'}</div></div>
-     <a class="classic" href="/" title="Back to the classic Metis interface">← Classic view</a></div>
+     <a class="classic" href="/" onclick="try{localStorage.setItem('metis.view.last','classic')}catch(e){}" title="Back to the classic Metis interface">← Classic view</a></div>
    <div class="lsw">${icon('search',2)}<input id="lsearch" placeholder="Search apps &amp; items…" aria-label="Search apps and items" autocomplete="off"></div>
    <div id="lres"></div>
    <div class="lsec"><h4>Windows</h4><div class="lgrid">
@@ -965,10 +996,10 @@ window.addEventListener('resize',()=>{clearTimeout(wallT);wallT=setTimeout(drawW
 
 /* ================= persistence ================= */
 const LS='metis.desktop.layout.v1';
-let saveT=null;
+let saveT=null,layoutReady=false; // nothing is saved until the saved layout has been restored
 function save(){if(restoring)return;clearTimeout(saveT);saveT=setTimeout(saveNow,120);}
 function saveNow(){
-  if(restoring)return;
+  if(restoring||!layoutReady)return;
   const data={theme,retro:retroOn,active:WM.active?WM.active.key:null,
     wins:[...WM.wins.values()].map(w=>({kind:w.kind,arg:w.arg||null,label:w.arg&&NODES.get(w.arg)?NODES.get(w.arg).label:null,x:Math.round(w.x),y:Math.round(w.y),w:Math.round(w.w),h:Math.round(w.h),min:w.min,max:w.max,snap:w.snap,z:w.z}))};
   try{localStorage.setItem(LS,JSON.stringify(data));}catch(e){}
@@ -995,7 +1026,7 @@ function loadLayout(){
       const a=data.active&&WM.wins.get(data.active);if(a&&!a.min)focusWin(a,false);
     }else if(!data){defaultLayout();}
   }finally{restoring=false;}
-  saveNow();
+  layoutReady=true;saveNow();
 }
 function resetLayout(){
   restoring=true;
@@ -1067,11 +1098,11 @@ setInterval(()=>{if(!document.hidden&&!authLost){invalidate('counts');loadCounts
 <script>
 "use strict";
 /* ================= terminal ================= */
-const CMDS=['help','search','open','tags','tag','today','tasks','inbox','map','groom','jobs','refresh','classic','clear','theme','retro','whoami','date','history','exit'];
+const CMDS=['help','search','open','new','tags','tag','today','tasks','inbox','map','groom','jobs','refresh','classic','clear','theme','retro','whoami','date','history','exit'];
 const TASK_VIEWS=['open','today','upcoming','waiting','next','someday','done'];
-const HELP=[['help','show this help'],['search <query>','hybrid knowledge search + matching tasks, people, tags'],['open <id|name|app>','open an item (or app) in its own window'],['tags [filter]','most-used tags (optionally filtered)'],['tag <name>','items with a tag'],['today','daily view: meetings, priorities, tasks due'],['tasks [view]','tasks: open|today|upcoming|waiting|next|someday|done'],['inbox','captures + triage proposals awaiting review'],['map <topic>','open the mind map centered on a topic, #tag or id'],['groom','pending grooming suggestions'],['jobs','background job status (cron runs, agent jobs, alerts)'],['refresh','reload data in all windows'],['classic','back to the classic interface'],['theme <hub|graphite|ember>','switch color theme'],['retro [on|off]','old-school scanline mode'],['history','command history'],['clear','clear the screen  (Ctrl+L)']];
+const HELP=[['help','show this help'],['search <query>','hybrid knowledge search + matching tasks, people, tags'],['open <id|name|app>','open an item (or app) in its own window'],['new task <title>','create a task (same as classic New task; asks y to confirm)'],['new note <title> [-- text]','create a note (same as classic New note; asks y to confirm)'],['tags [filter]','most-used tags (optionally filtered)'],['tag <name>','items with a tag'],['today','daily view: meetings, priorities, tasks due'],['tasks [view]','tasks: open|today|upcoming|waiting|next|someday|done'],['inbox','captures + triage proposals awaiting review'],['map <topic>','open the mind map centered on a topic, #tag or id'],['groom','pending grooming suggestions'],['jobs','background job status (cron runs, agent jobs, alerts)'],['refresh','reload data in all windows'],['classic','back to the classic interface'],['theme <hub|graphite|ember>','switch color theme'],['retro [on|off]','old-school scanline mode'],['history','command history'],['clear','clear the screen  (Ctrl+L)']];
 const HKEY='metis.desktop.termhist.v1';
-let THIST=[];try{THIST=JSON.parse(localStorage.getItem(HKEY)||'[]');}catch(e){}
+let THIST=[],TPEND=null;try{THIST=JSON.parse(localStorage.getItem(HKEY)||'[]');}catch(e){}
 const pad=(s,n)=>s+' '.repeat(Math.max(1,n-s.length));
 const PS1=`<span class="ps1">owner<span class="d">@</span>metis <span class="p">~</span> <span class="d">$</span></span>`;
 function itemLine(n,extra=''){
@@ -1107,7 +1138,7 @@ function buildTerminal(body,w){
     else{
       const mm=v.match(/^(\s*\S+\s+)(.*)$/);const cmd=v.trim().split(/\s+/)[0];
       prefix=mm[1];word=mm[2];
-      pool=cmd==='tag'||cmd==='map'?TAGLIST:cmd==='open'?DESK_APPS:cmd==='tasks'?TASK_VIEWS:cmd==='theme'?THEMES.map(t=>t.id):cmd==='retro'?['on','off']:[];
+      pool=cmd==='new'?['task','note']:cmd==='tag'||cmd==='map'?TAGLIST:cmd==='open'?DESK_APPS:cmd==='tasks'?TASK_VIEWS:cmd==='theme'?THEMES.map(t=>t.id):cmd==='retro'?['on','off']:[];
     }
     const c=pool.filter(p=>p.toLowerCase().startsWith(word.toLowerCase())).slice(0,200);
     if(!c.length)return;
@@ -1136,7 +1167,11 @@ function buildTerminal(body,w){
       batch=0;print(PS1+' <span class="cmdl">'+esc(raw)+'</span>');scroll();
       const [cmd,...rest]=v.split(/\s+/);const arg=rest.join(' ');
       const spin=print('<span class="faint">…</span>','pending');
-      try{await exec(cmd,arg);}catch(err){print('error: '+esc(err.message),'err');}
+      try{
+        const pend=TPEND;TPEND=null;
+        if(pend&&/^(y|yes)$/i.test(v))await pend.go();
+        else{if(pend)print('<span class="faint">cancelled: '+esc(pend.what)+'</span>');if(!(pend&&/^(n|no)$/i.test(v)))await exec(cmd,arg);}
+      }catch(err){print('error: '+esc(err.message),'err');}
       spin.remove();scroll();
     });
     if(fromClick)focus();
@@ -1174,6 +1209,24 @@ function buildTerminal(body,w){
       const id=await resolveTopic(arg);
       if(id&&openWin('item',id,null,{quiet:true})){print(`<span class="ok">✓</span> opened ${esc(nodeInfo(id).label)} <span class="faint">(${esc(shortId(id))})</span>`);return;}
       print(`open: nothing matching "${esc(arg)}"`,'err');return;}
+    case 'new':{ // creates through the same endpoints as classic (POST /tasks, POST /notes); always asks first
+      const m=arg.match(/^(task|note)\s+(.+)$/i);
+      if(!m){print('usage: new task &lt;title&gt;  |  new note &lt;title&gt; [-- text]','err');return;}
+      const kind=m[1].toLowerCase();let title=m[2].trim(),text='';
+      if(kind==='note'){const i=title.indexOf(' -- ');if(i>=0){text=title.slice(i+4).trim();title=title.slice(0,i).trim();}}
+      if(!title){print('a title is required','err');return;}
+      if(title.length>500){print('title is too long (max 500 characters)','err');return;}
+      const what=`new ${kind} “${trunc(title,80)}”`;
+      TPEND={what,go:async()=>{
+        if(kind==='task'){const r=await post('/tasks',{title});const t=r.task||r;
+          if(t&&t.id){rememberTask(t);print(`<span class="ok">✓</span> created task <span class="lnk" data-open="task:${esc(t.id)}">${esc(shortId('task:'+t.id))}</span> ${esc(trunc(title,80))}`);}else print('<span class="ok">✓</span> task created');
+          invalidate('tasks:','counts');emit('tasks');loadCounts().catch(()=>{});}
+        else{const r=await post('/notes',{title,content_markdown:text?text+'\n':'# '+title+'\n',tags:[]});const id=r.id||(r.note&&r.note.id)||r.document_id;
+          if(id){remember('note:'+id,'note',title);print(`<span class="ok">✓</span> created note <span class="lnk" data-open="note:${esc(id)}">${esc(shortId('note:'+id))}</span> ${esc(trunc(title,80))} <span class="faint">· edit the text in the classic Knowledge page</span>`);}else print('<span class="ok">✓</span> note created');
+          invalidate('counts');loadCounts().catch(()=>{});}
+      }};
+      print(`<span class="warn">?</span> create ${esc(what)}? type <span class="acc">y</span> to confirm, anything else cancels`);
+      return;}
     case 'tags':{
       await loadTags();
       const lo=arg.replace(/^#/,'').toLowerCase(),list=TAGLIST.filter(t=>!lo||t.toLowerCase().includes(lo));
@@ -1229,7 +1282,7 @@ function buildTerminal(body,w){
       const aj=j.agent_jobs||[];print(`<span class="faint">agent jobs: ${aj.length?aj.filter(a=>a.status==='DONE').length+' done of last '+aj.length+' · latest '+ago(aj[0].created_at):'none'} · alerts: ${(al.alerts||[]).filter(a=>a.status!=='RESOLVED').length}</span>  <span class="lnk" data-run="open jobs">[open jobs]</span>`);
       return;}
     case 'refresh':_cache.clear();['counts','tasks','inbox','groom','jobs','refresh'].forEach(n=>emit(n));print('<span class="ok">✓</span> reloading all windows');return;
-    case 'classic':print('→ classic view','muted');setTimeout(()=>{location.href='/';},200);return;
+    case 'classic':print('→ classic view','muted');try{localStorage.setItem('metis.view.last','classic');}catch(e){}setTimeout(()=>{location.href='/';},200);return;
     case 'clear':out.innerHTML='';return;
     case 'theme':
       if(setTheme(arg.trim().toLowerCase()))print(`<span class="ok">✓</span> theme → ${esc(theme)}`);else print('usage: theme &lt;hub|graphite|ember&gt;  (green/cyan/amber also work)','err');return;
@@ -1247,7 +1300,8 @@ function buildTerminal(body,w){
 const _mc=document.createElement('canvas').getContext('2d'),_twc=new Map();
 function textW(s,size,weight){const k=size+'|'+weight+'|'+s;if(_twc.has(k))return _twc.get(k);_mc.font=`${weight} ${size}px ${getComputedStyle(document.body).getPropertyValue('--ui')||'sans-serif'}`;const w=_mc.measureText(s).width;_twc.set(k,w);return w;}
 /* ================= mind map (lazy expansion over real tags / entities / links) ================= */
-let MMSEQ=0;const MM_CAP=150;
+let MMSEQ=0;const MM_CAP=150,MM_PER_ROOT=6,MM_PER=5,MM_LABEL=28;
+const isGrp=id=>String(id).startsWith('more:grp|');
 const NB=new Map(); // node id -> {ids:[...], total, truncated} (shared cache across mind maps)
 async function loadNb(id){
   if(NB.has(id))return NB.get(id);
@@ -1290,8 +1344,9 @@ function buildMindMap(body,w,arg){
     const st=now=>{const t=Math.min(1,(now-t0)/D),e=1-Math.pow(1-t,3);view.x=from.x+(to.x-from.x)*e;view.y=from.y+(to.y-from.y)*e;view.k=from.k+(to.k-from.k)*e;applyView();if(t<1)vraf=requestAnimationFrame(st);};
     vraf=requestAnimationFrame(st);
   }
-  const neighbors=id=>{const r=NB.get(id);if(!r)return[];const l=r.ids.slice();if(r.truncated)l.push('more:'+id);return l;};
-  const hasMore=id=>id.startsWith('more:')?false:!NB.has(id)||neighbors(id).some(n=>!nodes.has(n));
+  const GRP=new Map(); // 'more:grp|<parent>|<type>' -> hidden ids of that type (dense branches)
+  const neighbors=id=>{if(isGrp(id))return GRP.get(id)||[];const r=NB.get(id);if(!r)return[];const l=r.ids.slice();if(r.truncated)l.push('more:'+id);return l;};
+  const hasMore=id=>isGrp(id)?(GRP.get(id)||[]).some(n=>!nodes.has(n)):id.startsWith('more:')?false:!NB.has(id)||neighbors(id).some(n=>!nodes.has(n));
   let loading=null,capWarned=false;
   async function ensure(id){
     if(NB.has(id)||id.startsWith('more:'))return true;
@@ -1300,7 +1355,7 @@ function buildMindMap(body,w,arg){
     catch(e){toast('mind map: '+e.message,'err');NB.set(id,{ids:[],total:0});return false;}
     finally{loading=null;}
   }
-  const label=id=>{let l=nodeInfo(id).label;return l.length>30?l.slice(0,29)+'…':l;};
+  const label=id=>{let l=String(nodeInfo(id).label||'');return l.length>MM_LABEL?l.slice(0,MM_LABEL-1).trimEnd()+'…':l;};
   function dims(id,depth){const l=label(id);return depth===0?{w:Math.round(textW(l,15,650)+44),h:44}:{w:Math.round(textW(l,12.5,500)+40),h:28};}
   function mk(id,p,a,tx,ty){const d=dims(id,p.depth+1);nodes.set(id,{id,x:p.x,y:p.y,tx,ty,parent:p.id,depth:p.depth+1,angle:a,expanded:false,w:d.w,h:d.h,fresh:true});}
   // push overlapping pills apart (axis of least penetration); center stays put, fresh nodes move more
@@ -1327,6 +1382,15 @@ function buildMindMap(body,w,arg){
     if(kids.length>room){kids=kids.slice(0,Math.max(0,room));if(!capWarned){capWarned=true;toast(`mind map is capped at ${MM_CAP} nodes — collapse a branch or recenter`);}}
     if(!kids.length){p.expanded=true;return 0;}
     kids.sort((a,b)=>(a.startsWith('more:')-b.startsWith('more:'))||TYPE_ORDER.indexOf(nodeInfo(a).type)-TYPE_ORDER.indexOf(nodeInfo(b).type)||nodeInfo(a).label.localeCompare(nodeInfo(b).label));
+    if(!isGrp(pid)){ // dense branch: show the first few of each type, fold the rest into a "+N more <type>" node
+      const per=p.depth===0?MM_PER_ROOT:MM_PER,byType=new Map(),out=[];
+      kids.forEach(k=>{if(k.startsWith('more:')){out.push(k);return;}const t=nodeInfo(k).type;if(!byType.has(t))byType.set(t,[]);byType.get(t).push(k);});
+      const grouped=[];
+      byType.forEach((list,t)=>{if(list.length<=per+1){grouped.push(...list);return;}
+        const gid='more:grp|'+pid+'|'+t;GRP.set(gid,list.slice(per));
+        remember(gid,'more',`+${list.length-per} more ${TYPE_PLURAL[t]||t}`,{grpType:t});grouped.push(...list.slice(0,per),gid);});
+      kids=grouped.concat(out);
+    }
     if(p.depth===0){
       const types=[...new Set(kids.map(k=>nodeInfo(k).type))];
       const slots=kids.length+types.length*.6,step=Math.PI*2/slots,R=clamp(kids.length*17,180,300);
@@ -1367,7 +1431,8 @@ function buildMindMap(body,w,arg){
     order.forEach(n=>{
       const inf=nodeInfo(n.id),col=TYPE_COLOR[inf.type],W=n.w,H=n.h,x0=-W/2,y0=-H/2,rx=H/2;
       const more=!n.expanded&&hasMore(n.id),c0=n.depth===0;
-      ns+=`<g class="node${c0?' center':''}${loading===n.id?' loading':''}${inf.type==='more'?' morenode':''}${sel===n.id?' sel':''}" data-id="${esc(n.id)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})" style="opacity:${(n.op==null?1:n.op).toFixed(2)}"><g class="pill">`
+      const full=String(inf.label||''),tip=full.length>MM_LABEL||isGrp(n.id)?`<title>${esc(isGrp(n.id)?full+' — click to show them':full)}</title>`:'';
+      ns+=`<g class="node${c0?' center':''}${loading===n.id?' loading':''}${inf.type==='more'?' morenode':''}${isGrp(n.id)?' grpnode':''}${sel===n.id?' sel':''}" data-id="${esc(n.id)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})" style="opacity:${(n.op==null?1:n.op).toFixed(2)}">${tip}<g class="pill">`
         +(c0?`<rect class="halo" x="${x0-9}" y="${y0-9}" width="${W+18}" height="${H+18}" rx="${rx+9}" fill="${col}" fill-opacity=".08" stroke="${col}" stroke-opacity=".22"/>`:'')
 
         +`<rect x="${x0}" y="${y0}" width="${W}" height="${H}" rx="${rx}" fill="var(--win-solid)"/>`
@@ -1381,6 +1446,7 @@ function buildMindMap(body,w,arg){
   }
   async function recenter(id,push=true){
     if(!nodeInfo(id))return;
+    if(isGrp(id)){toggle(id);return;}
     if(id.startsWith('more:')){openWin('item',id.slice(5));return;}
     if(center&&push&&center!==id)hist.push(center);
     center=id;sel=id;w.arg=id;save();
@@ -1404,6 +1470,7 @@ function buildMindMap(body,w,arg){
   function updSel(){const inf=sel&&nodeInfo(sel);selInfo.innerHTML=inf?`<br><span style="color:${TYPE_COLOR[inf.type]}">●</span> ${esc(inf.label)}${NB.has(sel)?' · '+NB.get(sel).total+' links':''}`:'';}
   async function toggle(id){
     const n=nodes.get(id);if(!n)return;sel=id;updSel();
+    if(isGrp(id)){if(n.expanded&&[...nodes.values()].some(c=>c.parent===id)){collapse(id);return;}const c=expand(id);if(!c)render();else animate();return;}
     if(id.startsWith('more:')){openWin('item',id.slice(5));return;}
     if(n.expanded&&[...nodes.values()].some(c=>c.parent===id)){collapse(id);return;}
     await ensure(id);if(!nodes.has(id))return;updSel();
@@ -1435,6 +1502,7 @@ function buildMindMap(body,w,arg){
   svg.addEventListener('contextmenu',e=>{
     const g=e.target.closest('.node');if(!g)return;e.preventDefault();
     const id=g.dataset.id,n=nodes.get(id);sel=id;updSel();render();
+    if(isGrp(id)){toggle(id);return;}
     if(id.startsWith('more:')){openWin('item',id.slice(5));return;}
     showCtx(e.clientX,e.clientY,nodeInfo(id).label,[['↗  Open in window',()=>openWin('item',id)],['◎  Recenter here',()=>recenter(id)],[n&&n.expanded?'−  Collapse':'+  Expand',()=>toggle(id)],['›_ Search in terminal',()=>{const t=openWin('terminal');t.api.run&&t.api.run('search '+(id.startsWith('tag:')?id.slice(4):nodeInfo(id).label.split(' ')[0]));}]]);
   });
@@ -1447,7 +1515,7 @@ function buildMindMap(body,w,arg){
   root.querySelector('.bar').addEventListener('click',e=>{
     const a=e.target.closest('[data-a]');if(!a)return;const k=a.dataset.a;
     if(k==='go')go();else if(k==='fit'){userMoved=false;fit(1.6,true);}else if(k==='zin')zoomAt(1.25,null,null,true);else if(k==='zout')zoomAt(.8,null,null,true);
-    else if(k==='open'&&sel)openWin('item',sel.startsWith('more:')?sel.slice(5):sel);else if(k==='back'&&hist.length)recenter(hist.pop(),false);
+    else if(k==='open'&&sel&&!isGrp(sel))openWin('item',sel.startsWith('more:')?sel.slice(5):sel);else if(k==='back'&&hist.length)recenter(hist.pop(),false);
   });
   requestAnimationFrame(async()=>{
     let id=arg&&validNode(arg)?arg:null;
@@ -1463,11 +1531,135 @@ function buildMindMap(body,w,arg){
     _state:()=>({center,sel,count:nodes.size,view:{...view},ids:[...nodes.keys()]}),
     _overlaps:()=>{const L=[...nodes.values()];let c=0;for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const a=L[i],b=L[j];if(Math.abs(a.tx-b.tx)<(a.w+b.w)/2&&Math.abs(a.ty-b.ty)<(a.h+b.h)/2)c++;}return c;},
     _click:id=>toggle(id),
+    _groups:()=>[...nodes.keys()].filter(isGrp),
     _loaded:id=>NB.has(id),
   };
 }
 
 
+
+/* ================= phase 2: task editor, tag picker, weather (same endpoints/payloads as classic) ================= */
+const tagNorm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const tagForm=s=>String(s||'').trim().toLowerCase().replace(/[\s_]+/g,'-').replace(/-{2,}/g,'-').replace(/^-+|-+$/g,'');
+const tagStem=k=>k.length>4?k.replace(/(es|s)$/,''):k;
+function tagLev(a,b,max){
+  if(Math.abs(a.length-b.length)>max)return max+1;
+  let prev=[];for(let j=0;j<=b.length;j++)prev.push(j);
+  for(let i=1;i<=a.length;i++){const cur=[i];let best=i;
+    for(let j=1;j<=b.length;j++){cur.push(Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)));if(cur[j]<best)best=cur[j];}
+    if(best>max)return max+1;prev=cur;}
+  return prev[b.length];
+}
+function tagVocab(){ // built from the /tags cache (loadTags) the same way classic's loadTagVocab does
+  const tags=TAGLIST.map(n=>({n,u:TAGUSE[n]||0,k:tagNorm(n)}));const byNorm={},aliases={};
+  tags.forEach(t=>{if(!byNorm[t.k]||byNorm[t.k].u<t.u)byNorm[t.k]=t;});
+  Object.entries(TAGALIAS).forEach(([a,c])=>{aliases[tagNorm(a)]=c;});
+  return{tags,byNorm,aliases,uses:TAGUSE};
+}
+function tagOptions(v,text,chosen){ // ported from classic tagOptions: alias, match, near ("did you mean?"), explicit create
+  const t=tagForm(text),k=tagNorm(text),out=[],seen={};
+  const push=(name,kind,note)=>{if(!name||seen[name]||chosen.includes(name))return;seen[name]=1;out.push({name,uses:v.uses[name]||0,kind,note:note||''});};
+  if(!k){v.tags.slice().sort((a,b)=>b.u-a.u).slice(0,12).forEach(x=>push(x.n,'popular'));return out;}
+  const alias=v.aliases[k];if(alias)push(alias,'alias','“'+t+'” is an alias');
+  const exact=v.byNorm[k];if(exact)push(exact.n,'match',exact.n!==t?'same tag':'');
+  v.tags.filter(x=>x.k.includes(k)||x.n.includes(t)).sort((a,b)=>{const pa=a.k.indexOf(k)===0?0:1,pb=b.k.indexOf(k)===0?0:1;return pa-pb||b.u-a.u||a.n.length-b.n.length;}).slice(0,7).forEach(x=>push(x.n,'match'));
+  if(!exact&&!alias&&k.length>=4){const st=tagStem(k),max=k.length>=7?2:1;
+    v.tags.filter(x=>x.u>=2&&!seen[x.n]&&(tagStem(x.k)===st||tagLev(x.k,k,max)<=max)).sort((a,b)=>b.u-a.u).slice(0,3).forEach(x=>push(x.n,'near','did you mean?'));}
+  if(!exact&&!alias&&t&&!chosen.includes(t))out.push({name:t,uses:0,kind:'create',note:''});
+  return out;
+}
+function tagPicker(initial){
+  let chosen=(initial||[]).map(x=>String(x).toLowerCase()),text='',hi=-1,open=false;
+  const el=h(`<div class="tp"><div class="tpbox"><input class="tpin" placeholder="add tags…" aria-label="Tags" autocomplete="off"></div><div class="tpmenu" role="listbox" hidden></div></div>`);
+  const box=$('.tpbox',el),inp=$('.tpin',el),menu=$('.tpmenu',el);
+  const opts=()=>open?tagOptions(tagVocab(),text,chosen):[];
+  const cur=o=>hi>=0?hi:Math.max(0,o.findIndex(x=>x.kind!=='near'));
+  const drawChips=()=>{box.querySelectorAll('.tpchip').forEach(c=>c.remove());
+    chosen.forEach(t=>{const c=h(`<span class="tpchip" title="${esc(TAGUSE[t]!=null?TAGUSE[t]+' uses':'new tag')}"><span class="tpn">#${esc(t)}</span><span class="tpx" role="button" aria-label="Remove tag ${esc(t)}">×</span></span>`);
+      $('.tpx',c).onmousedown=e=>{e.preventDefault();chosen=chosen.filter(x=>x!==t);drawChips();drawMenu();};box.insertBefore(c,inp);});};
+  const drawMenu=()=>{const o=opts();if(!o.length){menu.hidden=true;return;}const c=cur(o);menu.hidden=false;
+    menu.innerHTML=o.map((x,i)=>`<div class="tpopt${i===c?' hi':''}${x.kind==='near'?' near':''}" data-i="${i}" role="option">${x.kind==='create'?`+ Create new tag “<b>${esc(x.name)}</b>”`:`#${esc(x.name)}${x.uses?` <span class="faint">· ${x.uses}</span>`:''}${x.note?` <span class="faint">— ${esc(x.note)}</span>`:''}`}</div>`).join('');};
+  const add=name=>{const n=tagForm(name);if(n&&!chosen.includes(n))chosen.push(n);text='';inp.value='';hi=-1;open=false;drawChips();drawMenu();}; // menu closes after a pick so it never covers the save button; typing reopens it
+  const leftover=()=>{if(!text.trim())return;const v=tagVocab(),k=tagNorm(text);add(v.aliases[k]||(v.byNorm[k]&&v.byNorm[k].n)||text);};
+  menu.onmousedown=e=>{const o=e.target.closest('[data-i]');if(!o)return;e.preventDefault();const x=opts()[+o.dataset.i];if(x)add(x.name);};
+  inp.oninput=()=>{text=inp.value;open=true;hi=-1;drawMenu();};
+  inp.onfocus=()=>{open=true;drawMenu();};
+  inp.onblur=()=>{leftover();open=false;menu.hidden=true;};
+  inp.onkeydown=e=>{const o=opts();
+    if(e.key==='Enter'||e.key===','||e.key==='Tab'){if(!text.trim()){if(e.key==='Enter')e.preventDefault();return;}e.preventDefault();const x=o[Math.min(cur(o),o.length-1)];add(x?x.name:text);}
+    else if(e.key==='ArrowDown'){e.preventDefault();open=true;hi=Math.min(cur(o)+1,Math.max(o.length-1,0));drawMenu();}
+    else if(e.key==='ArrowUp'){e.preventDefault();hi=Math.max(cur(o)-1,0);drawMenu();}
+    else if(e.key==='Escape'){e.stopPropagation();open=false;menu.hidden=true;}
+    else if(e.key==='Backspace'&&!text&&chosen.length){chosen.pop();drawChips();}};
+  drawChips();
+  return{el,value:()=>{leftover();return chosen.slice();}};
+}
+const PRESETS=[['Low',20],['Normal',50],['High',75],['Critical',95]];
+const presetOf=v=>v==null?50:PRESETS.reduce((a,b)=>Math.abs(b[1]-v)<Math.abs(a[1]-v)?b:a)[1];
+function queuePaths(areas){const by={};areas.forEach(a=>by[a.id]=a);
+  return areas.map(a=>{const n=[],seen={};let c=a;while(c&&!seen[c.id]){seen[c.id]=1;n.unshift(c.name);c=by[c.parent_area_id];}return{id:a.id,path:n.join(' › ')};}).sort((x,y)=>x.path.toLowerCase()<y.path.toLowerCase()?-1:1);}
+const loadRefs=()=>Promise.all([cached('projects',120000,()=>get('/projects')).catch(()=>({projects:[]})),cached('areas',120000,()=>get('/areas')).catch(()=>({areas:[]})),loadTags().catch(()=>[])])
+  .then(([p,a])=>({projects:p.projects||[],queues:queuePaths(a.areas||[])}));
+// Editable statuses: the open ones. DONE goes through "mark done" (POST /complete, which also
+// schedules the next recurring instance); delete/cancel are not offered here.
+const EDIT_STATUSES=['INBOX','READY','ACTIVE','WAITING','BLOCKED','SCHEDULED','SOMEDAY'];
+async function taskEditor(root,uuid,onDone){
+  root.innerHTML=loadingHTML;
+  invalidate('ent:'+uuid);
+  const [ent,refs]=await Promise.all([get('/desktop/entity/'+uuid),loadRefs()]);const e=ent.entity;
+  if(e.type!=='TASK')throw new Error('not a task');
+  if(isDone(e.status)){root.innerHTML='<div class="empty">completed tasks are not edited here — reopen it first</div>';return;}
+  const o={title:e.label||'',description:e.description||'',due:e.due_at?String(e.due_at).slice(0,10):(e.scheduled_at?String(e.scheduled_at).slice(0,10):''),
+    est:e.estimated_minutes==null?'':String(e.estimated_minutes),imp:presetOf(e.importance),urg:presetOf(e.urgency),
+    tags:(e.tags||[]).map(t=>String(t).toLowerCase()),project:e.project_id||'',area:e.area_id||'',status:e.status};
+  const sel=(name,list,val)=>`<select class="in" name="${name}">${list.map(([v,l])=>`<option value="${esc(v)}"${String(v)===String(val)?' selected':''}>${esc(l)}</option>`).join('')}</select>`;
+  const projOpts=[['','— none —'],...refs.projects.map(p=>[p.id,p.title+(p.status&&p.status!=='ACTIVE'?' ('+String(p.status).toLowerCase()+')':'')])];
+  if(o.project&&!refs.projects.some(p=>p.id===o.project))projOpts.push([o.project,e.project||o.project]);
+  const qOpts=[['','— none —'],...refs.queues.map(q=>[q.id,q.path])];
+  if(o.area&&!refs.queues.some(q=>q.id===o.area))qOpts.push([o.area,e.area||o.area]);
+  const stOpts=EDIT_STATUSES.includes(o.status)?EDIT_STATUSES:[o.status,...EDIT_STATUSES];
+  root.innerHTML=`<form class="tedit" autocomplete="off"><div class="meta">${badge('task')}<span class="faint">editing · ${esc(shortId('task:'+uuid))}${e.recurrence_rule?' · ↻ recurring':''}</span></div>
+    <label>Title<input class="in" name="title" value="${esc(o.title)}" required maxlength="500"></label>
+    <label>Notes<textarea class="in" name="description" rows="5">${esc(o.description)}</textarea></label>
+    <div class="trow"><label>Due<input class="in" type="date" name="due" value="${esc(o.due)}"></label>
+      <label>Estimate (min)<input class="in" type="number" min="0" step="5" name="est" value="${esc(o.est)}"></label>
+      <label>Status${sel('status',stOpts.map(s=>[s,s.charAt(0)+s.slice(1).toLowerCase()]),o.status)}</label></div>
+    <div class="trow"><label>Importance${sel('imp',PRESETS.map(([l,v])=>[v,l]),o.imp)}</label><label>Urgency${sel('urg',PRESETS.map(([l,v])=>[v,l]),o.urg)}</label></div>
+    <div class="trow"><label>Project${sel('project',projOpts,o.project)}</label><label>Queue${sel('area',qOpts,o.area)}</label></div>
+    <label>Tags<span class="tpslot"></span></label>
+    <div class="faint tmsg" style="font-size:11.5px;min-height:16px">${e.scheduled_at&&!e.due_at?'due shows the scheduled date (as in classic); it is only saved as a due date if you change it':''}</div>
+    <div class="acts"><button class="btn pri" type="submit" data-act="save">save changes</button><button class="btn ghost" type="button" data-act="cancel">cancel</button></div></form>`;
+  const f=$('form',root),tp=tagPicker(o.tags);$('.tpslot',f).appendChild(tp.el);const msg=$('.tmsg',f);
+  const diff=()=>{const v=n=>f.elements[n].value,out={};
+    const title=v('title').trim();if(title!==o.title)out.title=title;
+    if(v('description')!==o.description)out.description=v('description')||null;
+    if(v('due')!==o.due)out.due_at=v('due')?v('due')+'T00:00:00+00:00':null;
+    if(v('est')!==o.est)out.estimated_minutes=v('est')?Number(v('est')):null;
+    if(+v('imp')!==o.imp)out.importance=+v('imp');if(+v('urg')!==o.urg)out.urgency=+v('urg');
+    if(v('project')!==o.project)out.project_id=v('project')||null;
+    if(v('area')!==o.area)out.area_id=v('area')||null;
+    if(v('status')!==o.status)out.status=v('status');
+    const tg=tp.value();if(tg.slice().sort().join()!==o.tags.slice().sort().join())out.tags=tg;
+    return out;};
+  f.addEventListener('click',ev=>{if(ev.target.closest('[data-act="cancel"]'))onDone(false);});
+  f.addEventListener('keydown',ev=>{if(ev.key==='Escape')ev.stopPropagation();});
+  f.addEventListener('submit',async ev=>{ev.preventDefault();const b=$('[data-act="save"]',f);
+    if(!f.elements.title.value.trim()){msg.textContent='A task needs a title.';return;}
+    const d=diff(),n=Object.keys(d).length;if(!n){msg.textContent='nothing changed';return;}
+    if(!armed(b,`save ${n} change${n>1?'s':''} (${Object.keys(d).join(', ').replace('_at','').replace('_id','')})?`))return;
+    b.disabled=true;msg.textContent='saving…';
+    try{await patch('/tasks/'+uuid,d);toast('✓ saved: '+trunc(d.title||o.title,60));
+      invalidate('tasks:','ent:','counts','graph:','tags');if(d.tags)loadTags().catch(()=>{});emit('tasks');loadCounts().catch(()=>{});onDone(true);}
+    catch(err){b.disabled=false;b.dataset.armed='';b.classList.remove('arm');b.textContent='save changes';msg.textContent='save failed: '+err.message;}});
+  f.elements.title.focus();
+}
+/* weather (server-side Open-Meteo, cached 30 min there; 10 min here) */
+const loadWeather=()=>cached('wx',600000,()=>get('/desktop/weather'));
+function wxLine(w){
+  if(!w||!w.available)return '';const c=w.current||{},d=(w.days||[])[0]||{};const r=v=>v==null?'?':Math.round(v);
+  return `<span class="wxnow" title="${esc(w.location)} · ${esc(w.source)}${w.observed_at?' · observed '+esc(String(w.observed_at).slice(11,16))+' CT':''}${w.stale?' · (cached, service unreachable)':''}${(w.days||[])[1]?' · tomorrow '+esc(w.days[1].summary)+' '+r(w.days[1].high_f)+'°/'+r(w.days[1].low_f)+'°':''}">${esc(w.location.replace(', FL',''))} ${r(c.temp_f)}°F · ${esc(c.summary)}${d.high_f!=null?` · H ${r(d.high_f)}° L ${r(d.low_f)}°`:''}${d.precip_prob?` · ${r(d.precip_prob)}% rain`:''}</span>`;
+}
+function untilTxt(iso){const s=(new Date(iso)-Date.now())/1000;if(s<60)return Math.max(0,Math.round(s))+'s';if(s<5400)return Math.round(s/60)+'m';if(s<172800)return Math.round(s/3600)+'h';return Math.round(s/86400)+'d';}
 
 /* ================= shared bits for the data windows ================= */
 const pick=o=>o==null?'':typeof o==='string'?o:(o.title||o.text||o.label||o.name||o.summary||'');
@@ -1485,7 +1677,7 @@ function taskRow(t,opts={}){
   return `<div class="row${done?' done':''}"><input type="checkbox" class="cb" data-toggle="${esc(t.id)}" ${done?'checked':''} ${dis||t.status==='CANCELLED'?'disabled title="recurring/cancelled tasks are reopened from the classic view"':''} aria-label="Mark ${esc(t.title)} ${done?'not done':'done'}">
     <span class="tt" data-open="task:${esc(t.id)}">${esc(t.title)}${rec?' <span class="faint" title="recurring">↻</span>':''}</span>
     ${opts.tags&&t.tags&&t.tags.length?`<span>${t.tags.slice(0,1).map(x=>`<span class="chip tag" data-tag="${esc(x)}">${esc(x)}</span>`).join('')}</span>`:''}
-    <span class="st ${stCls(t.status)}">${esc(String(t.status||'').toLowerCase())}</span><span class="due">${esc(fmtDue(t.due_at))}</span></div>`;
+    <span class="st ${stCls(t.status)}">${esc(String(t.status||'').toLowerCase())}</span><span class="due">${esc(fmtDue(t.due_at))}</span>${opts.edit&&!done?`<button class="ed" data-edit="${esc(t.id)}" title="Edit task" aria-label="Edit ${esc(t.title)}">✎</button>`:''}</div>`;
 }
 const TASKS_BY_ID=new Map();
 async function setTaskDone(id,done){
@@ -1500,7 +1692,9 @@ async function setTaskDone(id,done){
 }
 function wireTasks(root){
   root.addEventListener('change',e=>{const c=e.target.closest('[data-toggle]');if(!c)return;c.disabled=true;setTaskDone(c.dataset.toggle,c.checked);});
+  root.addEventListener('click',e=>{const b=e.target.closest('[data-edit]');if(!b||b.closest('.tedit'))return;e.stopPropagation();editTask(b.dataset.edit);});
 }
+function editTask(id){const t=TASKS_BY_ID.get(id);if(t)rememberTask(t);const w=openWin('item','task:'+id);if(w&&w.api&&w.api.edit)w.api.edit();}
 const track=list=>{list.forEach(t=>TASKS_BY_ID.set(t.id,t));return list;};
 function onBus(names,fn){names.forEach(n=>bus.addEventListener(n,fn));return()=>names.forEach(n=>bus.removeEventListener(n,fn));}
 
@@ -1511,11 +1705,11 @@ function buildToday(body){
   const draw=async()=>{
     if(busy)return;busy=true;
     try{
-      const [d,tk]=await Promise.all([cached('daily',60000,()=>get('/daily')),loadTasks('view=today').then(track)]);
+      const [d,tk,wx]=await Promise.all([cached('daily',60000,()=>get('/daily')),loadTasks('view=today').then(track),loadWeather().catch(()=>null)]);
       await loadCounts().catch(()=>{});
       const c=COUNTS||{},r=REVIEW||{},mt=d.meetings||[],pr=d.priorities||[],otd=d.on_this_day||[];
       const nowHM=new Date().toLocaleTimeString('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit'});
-      root.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${d.one_thing?'one thing: '+esc(trunc(pick(d.one_thing),120)):'Central time · '+esc(fmtClock())}</div></div></div>
+      root.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${wx&&wx.available?wxLine(wx):'<span class="faint" title="'+esc(wx&&wx.reason||'weather unavailable')+'">weather unavailable</span>'} · <span class="faint">${esc(fmtClock())} CT</span></div>${d.one_thing?`<div class="wx">one thing: ${esc(trunc(pick(d.one_thing),120))}</div>`:''}</div></div>
        <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const past=hm&&hm<nowHM;return `<div class="ev${past?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:'<div class="faint">no meetings today</div>'}
        ${pr.length?`<h3 class="sec">Priorities</h3><div class="rows">${pr.slice(0,8).map(p=>`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
        <h3 class="sec">Due today · ${tk.length}</h3><div class="rows">${tk.slice(0,12).map(t=>taskRow(t)).join('')||'<div class="faint">nothing due today</div>'}</div>
@@ -1528,7 +1722,7 @@ function buildToday(body){
     finally{busy=false;}
   };
   root.addEventListener('click',e=>{const a=e.target.closest('[data-openapp]');if(a)openWin(a.dataset.openapp);if(e.target.closest('[data-act="retry"]')){invalidate('daily');draw();}});
-  draw();const t=setInterval(()=>{invalidate('daily');draw();},300000);
+  draw();const t=setInterval(()=>{invalidate('daily','wx');draw();},300000);
   const un=onBus(['tasks','inbox','counts-changed','refresh'],draw);
   return{destroy:()=>{un();clearInterval(t);}};
 }
@@ -1549,11 +1743,15 @@ function buildInbox(body){
          ${pp.title?`<div><b>${esc(pp.title)}</b></div>`:''}<div class="muted clip3">${esc(trunc(p.captured_text,300))}</div>
          ${p.rationale?`<div class="faint" style="font-size:11.5px;margin-top:4px"><i>${esc(trunc(p.rationale,200))}</i></div>`:''}
          <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${(pp.tags||[]).map(t=>`<span class="chip tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}${pp.due_date?`<span class="chip">due ${esc(pp.due_date)}</span>`:''}</div>
-         <div class="acts">${act==='DISCARD'?'<span class="faint">discard proposals are handled in the classic Review page</span>':`<button class="btn pri" data-act="approve">✓ approve as ${esc(act.toLowerCase())}</button>`}<button class="btn ghost" data-act="reject">✕ dismiss</button></div></div>`;}).join('')+
+         <div class="fileas"><label>file as <select class="into" data-f="action">${['TASK','NOTE','REFERENCE','DISCARD'].map(a=>`<option value="${a}"${a===act?' selected':''}>${a.toLowerCase()}</option>`).join('')}</select></label>
+           <input class="in ptitle" data-f="title" value="${esc(pp.title||'')}" placeholder="title" aria-label="Title"${act==='DISCARD'?' hidden':''}></div>
+         <div class="acts"><button class="btn pri" data-act="approve">${act==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+esc(act.toLowerCase())}</button><button class="btn ghost" data-act="reject">✕ reject</button><button class="btn ghost del" data-act="discard" title="Junk: discard the capture (marked processed, never erased)">🗑 discard</button></div></div>`;}).join('')+
        I.map(i=>`<div class="card" data-iid="${esc(i.id)}"><div class="src">capture · ${esc(fmtWhen(i.captured_at))}${i.attachment?' · 📎 attachment':''}</div><div class="clip3">${esc(trunc(i.captured_text,300))}</div>
          <div class="acts"><button class="btn pri" data-act="convert">→ make task</button><button class="btn ghost" data-act="process">mark reviewed</button></div></div>`).join('');
     }catch(e){root.innerHTML=errHTML(e,true);}
   };
+  root.addEventListener('change',e=>{const s=e.target.closest('[data-f="action"]');if(!s)return;const card=s.closest('.card');const v=s.value;
+    $('.ptitle',card).hidden=v==='DISCARD';const ap=$('[data-act="approve"]',card);ap.dataset.armed='';ap.classList.remove('arm');ap.textContent=v==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+v.toLowerCase();});
   root.addEventListener('click',async e=>{
     const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
     if(a==='retry'){draw();return;}
@@ -1562,12 +1760,19 @@ function buildInbox(body){
     card.querySelectorAll('button').forEach(x=>x.disabled=true);
     try{
       if(card.dataset.pid){const id=card.dataset.pid;
-        if(a==='approve')await post('/proposals/'+id+'/approve',{});else if(a==='reject')await post('/proposals/'+id+'/reject',{});
+        const p=P.find(x=>x.id===id)||{},pp=p.proposed||{};
+        if(a==='approve'){ // send only what changed, like classic Review
+          const body={},act=$('[data-f="action"]',card).value,title=$('.ptitle',card).value;
+          if(act!==p.action)body.action=act;if(act!=='DISCARD'&&title!==(pp.title||''))body.title=title;
+          await post('/proposals/'+id+'/approve',body);b.dataset.done=act;}
+        else if(a==='discard')await post('/proposals/'+id+'/approve',{action:'DISCARD'});
+        else if(a==='reject')await post('/proposals/'+id+'/reject',{});
       }else{const id=card.dataset.iid;
         if(a==='convert')await post('/inbox/'+id+'/convert',{});else if(a==='process')await post('/inbox/'+id+'/process',{});
       }
-      card.classList.add(a==='approve'||a==='convert'?'out-r':'out-l');
-      toast({approve:'✓ approved',reject:'dismissed',convert:'✓ task created',process:'marked reviewed'}[a]);
+      const filed=a==='approve'&&b.dataset.done!=='DISCARD';
+      card.classList.add(filed||a==='convert'?'out-r':'out-l');
+      toast(a==='approve'?(filed?'✓ filed as '+b.dataset.done.toLowerCase():'🗑 discarded'):{reject:'rejected — the capture stays in the inbox',discard:'🗑 discarded (marked processed)',convert:'✓ task created',process:'marked reviewed'}[a]);
       invalidate('counts','tasks:');setTimeout(()=>{emit('inbox');emit('tasks');loadCounts().catch(()=>{});},450);
     }catch(err){toast(err.message,'err');card.querySelectorAll('button').forEach(x=>x.disabled=false);}
   });
@@ -1576,7 +1781,7 @@ function buildInbox(body){
 
 /* ================= tasks ================= */
 function buildTasks(body){
-  const root=h(`<div class="scroll pad"><div class="filters"></div><input class="tq" placeholder="search tasks…" aria-label="Search tasks"><div class="rows">${loadingHTML}</div><p class="faint" style="font-size:11px;margin-top:12px">tick to complete · untick to reopen · click a title to open · editing lives in the classic view</p></div>`);
+  const root=h(`<div class="scroll pad"><div class="filters"></div><input class="tq" placeholder="search tasks…" aria-label="Search tasks"><div class="rows">${loadingHTML}</div><p class="faint" style="font-size:11px;margin-top:12px">tick to complete · untick to reopen · click a title to open · ✎ to edit</p></div>`);
   body.appendChild(root);wireTasks(root);
   let filt='open',q='',qt=0;const fl=$('.filters',root),rows=$('.rows',root),qi=$('.tq',root);
   const drawF=n=>{fl.innerHTML=TASK_VIEWS.map(f=>`<button class="btn${f===filt?' on':''}" data-f="${f}">${f}${f===filt&&n!=null?` <span class="faint">${n}</span>`:''}</button>`).join('');};
@@ -1586,7 +1791,7 @@ function buildTasks(body){
       const base=filt==='done'?'status=done':'view='+filt;
       const list=track(await loadTasks(base+(q?'&q='+encodeURIComponent(q):'')));
       drawF(list.length);
-      rows.innerHTML=list.slice(0,300).map(t=>taskRow(t,{tags:true})).join('')||'<div class="empty">nothing here</div>';
+      rows.innerHTML=list.slice(0,300).map(t=>taskRow(t,{tags:true,edit:true})).join('')||'<div class="empty">nothing here</div>';
     }catch(e){rows.innerHTML=errHTML(e);}
   };
   fl.addEventListener('click',e=>{const f=e.target.closest('[data-f]');if(f){filt=f.dataset.f;draw();}});
@@ -1637,7 +1842,7 @@ async function itemDoc(id){
     bodyHTML=`<div class="meta"><span class="st ${stCls(e.status)}">${esc(String(e.status).toLowerCase())}</span>${e.due_at?`<span class="due">due ${esc(fmtDue(e.due_at))}</span>`:''}${e.recurrence_rule?'<span class="faint">↻ recurring</span>':''}${e.waiting_for?`<span class="faint">waiting for ${esc(e.waiting_for)}</span>`:''}</div>
       <h1>${esc(e.label)}</h1>${e.description?md(e.description):''}
       <div class="meta">${e.project_id?`<button class="btn" data-open="proj:${esc(e.project_id)}">project: ${esc(e.project||'')}</button>`:''}${e.area?`<span class="chip">${esc(e.area)}</span>`:''}${e.completed_at?`<span class="faint">completed ${esc(fmtWhen(e.completed_at))}</span>`:''}</div>
-      <div class="meta">${!done?`<button class="btn pri" data-done="${esc(uuid)}">✓ mark done</button>`:e.status==='DONE'&&!e.recurrence_rule?`<button class="btn" data-reopen="${esc(uuid)}">reopen</button>`:''}</div>`;
+      <div class="meta">${!done?`<button class="btn pri" data-done="${esc(uuid)}">✓ mark done</button><button class="btn" data-edit="${esc(uuid)}">✎ edit</button>`:e.status==='DONE'&&!e.recurrence_rule?`<button class="btn" data-reopen="${esc(uuid)}">reopen</button>`:''}</div>`;
     if(e.project_id)remember('proj:'+e.project_id,'project',e.project);
   }else if(e.type==='PROJECT'){
     bodyHTML=`<div class="meta"><span class="chip">${esc(String(e.status||'').toLowerCase())}</span><span class="faint">${e.open_tasks} open tasks${e.target_date?' · target '+esc(e.target_date):''}</span></div><h1>${esc(e.label)}</h1>
@@ -1665,11 +1870,20 @@ function wireItem(root){
   });
 }
 function buildItem(body,w,id){
-  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);wireItem(root);
-  const draw=async()=>{try{const d=await itemDoc(id);root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}};
-  root.addEventListener('click',e=>{if(e.target.closest('[data-act="retry"]'))draw();});
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
+  let editing=false,cur=null;
+  const draw=async()=>{if(editing)return;cur=(async()=>{try{const d=await itemDoc(id);if(editing)return;root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}})();return cur;};
+  const edit=async()=>{if(!id.startsWith('task:')||editing)return;editing=true;
+    try{await taskEditor(root,id.slice(5),()=>{editing=false;draw();});}catch(e){editing=false;root.innerHTML=errHTML(e,true);}};
+  wireTasks(root);
+  root.addEventListener('click',e=>{
+    if(e.target.closest('[data-act="retry"]')){editing=false;draw();return;}
+    const ed=e.target.closest('[data-edit]');if(ed&&!ed.closest('.tedit')){e.stopPropagation();edit();return;}
+    const d=e.target.closest('[data-done]');if(d){d.disabled=true;setTaskDone(d.dataset.done,true);return;}
+    const r=e.target.closest('[data-reopen]');if(r){r.disabled=true;setTaskDone(r.dataset.reopen,false);}
+  },true);
   draw();const un=onBus(['tasks'],()=>{if(id.startsWith('task:')||id.startsWith('p:')||id.startsWith('proj:')){invalidate('ent:');draw();}});
-  return{destroy:un};
+  return{destroy:un,edit};
 }
 
 /* ================= notes ================= */
@@ -1764,21 +1978,25 @@ function buildJobs(body){
     const al=await get('/health/alerts').catch(()=>({alerts:[]}));
     const c=j.cron||{};let html=`<div class="faint" style="font-size:11.5px">updated ${esc(fmtWhen(j.generated_at))} · refreshes every 2 min · <span class="lnk" data-act="retry">refresh now</span></div>`;
     if(c.available){
-      const js=c.jobs.slice().sort((a,b)=>String(b.last_start||'').localeCompare(String(a.last_start||'')));
-      html+=`<h3 class="sec">scheduled jobs · ${js.length}</h3><table><thead><tr><th>job</th><th>state</th><th>last run</th><th>24h</th><th>every</th></tr></thead><tbody>${js.map(x=>{
-        const st=x.runs===0?['idle','never run']:x.last_rc!==0?['bad','failed rc='+x.last_rc]:x.stale?['warn','late']:['','ok'];
+      const sc=j.schedule||{},SC=new Map((sc.jobs||[]).map(s=>[s.name,s]));
+      const js=c.jobs.slice();(sc.jobs||[]).forEach(s=>{if(!js.some(x=>x.name===s.name))js.push({name:s.name,runs:0,runs_24h:0,failed_24h:0,recent:[]});});
+      js.sort((a,b)=>String(b.last_start||'').localeCompare(String(a.last_start||''))||a.name.localeCompare(b.name));
+      const schedTxt=x=>{const s=SC.get(x.name);if(!sc.available)return['—','schedule not available: '+(sc.reason||'crontab not mounted')];if(!s)return['<span class="faint">not in this server’s crontab</span>',''];return[esc(s.entries.map(e=>e.describe).join(' + ')),s.entries.map(e=>e.expr).join(' | ')+' ('+(sc.timezone||'')+')'];};
+      html+=`<h3 class="sec">scheduled jobs · ${js.length}</h3><table><thead><tr><th>job</th><th>state</th><th>last run</th><th>24h</th><th>schedule (CT)</th><th>next run</th></tr></thead><tbody>${js.map(x=>{
+        const s=SC.get(x.name),[sd,st2]=schedTxt(x);
+        const st=x.runs===0?['idle','no run records']:x.last_rc!==0?['bad','failed rc='+x.last_rc]:x.stale?['warn','late']:['','ok'];
         const iv=x.typical_interval_s?(x.typical_interval_s>=3600?Math.round(x.typical_interval_s/3600)+'h':Math.round(x.typical_interval_s/60)+'m'):'—';
-        return `<tr title="${esc((x.recent||[]).map(r=>r.start+' rc='+r.rc).join('\n'))}"><td class="jname">${esc(x.name)}</td><td><span class="jst"><span class="dot ${st[0]}"></span>${st[1]}</span></td><td class="muted">${esc(x.last_start?fmtWhen(x.last_start)+' ('+ago(x.last_start)+')':'—')}</td><td class="muted">${x.runs_24h}${x.failed_24h?` <span class="err">· ${x.failed_24h} failed</span>`:''}</td><td class="muted">${iv}</td></tr>`;}).join('')}</tbody></table>
-        <p class="faint" style="font-size:11px">from the cron run records (start time + exit code only; job output is not shown)</p>`;
+        return `<tr title="${esc((x.recent||[]).map(r=>r.start+' rc='+r.rc).join('\n'))}"><td class="jname">${esc(x.name)}</td><td><span class="jst"><span class="dot ${st[0]}"></span>${st[1]}</span></td><td class="muted">${esc(x.last_start?fmtWhen(x.last_start)+' ('+ago(x.last_start)+')':'—')}</td><td class="muted">${x.runs_24h}${x.failed_24h?` <span class="err">· ${x.failed_24h} failed</span>`:''}</td><td class="muted" title="${esc(st2+(x.typical_interval_s?' · observed every '+iv:''))}">${sd}</td><td class="muted">${s&&s.next_run?esc(fmtWhen(s.next_run))+' <span class="faint">(in '+esc(untilTxt(s.next_run))+')</span>':'—'}</td></tr>`;}).join('')}</tbody></table>
+        <p class="faint" style="font-size:11px">status from the cron run records (start time + exit code only; job output is not shown) · schedule read from the server crontab (read-only)</p>`;
     }else html+=`<h3 class="sec">scheduled jobs</h3><div class="faint">not available yet: ${esc(c.reason||'cron run records are not mounted')}</div>`;
     const aj=j.agent_jobs||[];
-    html+=`<h3 class="sec">agent jobs</h3>${aj.length?`<table><tbody>${aj.map(a=>`<tr><td class="jname">${esc(a.job_type||a.kind||'job')}</td><td>${esc(String(a.status||'').toLowerCase())}</td><td class="muted">${esc(fmtWhen(a.created_at))}</td><td class="muted">${esc(trunc(a.title||a.summary||'',60))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none recorded</div>'}`;
+    html+=`<h3 class="sec">agent jobs</h3>${aj.length?`<table><tbody>${aj.map(a=>`<tr><td class="jname">${esc(a.kind||'job')}</td><td>${esc(String(a.status||'').toLowerCase())}${a.attempts>1?' <span class="faint">×'+a.attempts+'</span>':''}</td><td class="muted">${esc(fmtWhen(a.finished_at||a.started_at||a.created_at))}</td><td class="muted" title="${esc(a.error||a.task||'')}">${a.error?'<span class="err">'+esc(trunc(a.error,50))+'</span>':esc(trunc(a.result_title||a.task||'',60))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none recorded</div>'}`;
     const llm=j.llm||[];
     html+=`<h3 class="sec">model calls (7 days)</h3>${llm.length?`<table><thead><tr><th>purpose</th><th>24h</th><th>7d</th><th>failed</th><th>last</th></tr></thead><tbody>${llm.map(l=>`<tr><td class="jname">${esc(l.purpose)}</td><td>${l.n_24h}</td><td>${l.n_7d}</td><td>${l.failed_7d?`<span class="err">${l.failed_7d}</span>`:0}</td><td class="muted">${esc(ago(l.last_at))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none</div>'}`;
     const nd=j.nudges||[];
     if(nd.length)html+=`<h3 class="sec">nudges (7 days)</h3><table><tbody>${nd.map(n=>`<tr><td class="jname">${esc(n.feature)}</td><td>${n.n_7d??n.n??''}</td><td class="muted">${esc(ago(n.last_at))}</td></tr>`).join('')}</tbody></table>`;
     const gr=j.grooming_runs||[];
-    if(gr.length)html+=`<h3 class="sec">grooming runs</h3><table><tbody>${gr.map(g=>`<tr><td class="muted">${esc(fmtWhen(g.started_at))}</td><td>${esc(Object.entries(g.counts||{}).map(([k,v])=>v+' '+k.toLowerCase()).join(', ')||String(g.total||''))}</td><td class="muted">${g.pending??''} pending</td></tr>`).join('')}</tbody></table>`;
+    if(gr.length)html+=`<h3 class="sec">grooming runs</h3><table><tbody>${gr.map(g=>`<tr><td class="muted">${esc(fmtWhen(g.started_at))}</td><td>${g.suggestions??0} suggestions</td><td class="muted">${g.pending??0} pending</td></tr>`).join('')}</tbody></table>`;
     const A=al.alerts||[];
     html+=`<h3 class="sec">system alerts</h3>${A.length?`<div class="rows">${A.slice(0,10).map(a=>`<div class="row"><span class="tt">${a.urgent?'<span class="err">●</span> ':''}${esc(trunc(a.title,90))}</span><span class="st ${a.status==='RESOLVED'?'done':'blocked'}">${esc(String(a.status||'').toLowerCase())}</span><span class="due">${esc(fmtWhen(a.created_at))}</span></div>`).join('')}</div>`:'<div class="faint">no alerts</div>'}`;
     root.innerHTML=html;
@@ -1797,7 +2015,8 @@ function checkMobile(){
 }
 window.addEventListener('resize',checkMobile);
 (async()=>{
-  try{await get('/today');}catch(e){if(authLost){location.replace('/login');return;}}
+  try{localStorage.setItem('metis.view.last','desktop');}catch(e){}
+  try{await get('/today');}catch(e){if(authLost){location.replace('/login?next=/desktop');return;}}
   checkMobile();drawWall();tickClock();updateJobInd();
   await loadTags().catch(()=>{});
   loadLayout();renderTaskbar();

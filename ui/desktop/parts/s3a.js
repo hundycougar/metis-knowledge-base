@@ -1,10 +1,10 @@
 "use strict";
 /* ================= terminal ================= */
-const CMDS=['help','search','open','tags','tag','today','tasks','inbox','map','groom','jobs','refresh','classic','clear','theme','retro','whoami','date','history','exit'];
+const CMDS=['help','search','open','new','tags','tag','today','tasks','inbox','map','groom','jobs','refresh','classic','clear','theme','retro','whoami','date','history','exit'];
 const TASK_VIEWS=['open','today','upcoming','waiting','next','someday','done'];
-const HELP=[['help','show this help'],['search <query>','hybrid knowledge search + matching tasks, people, tags'],['open <id|name|app>','open an item (or app) in its own window'],['tags [filter]','most-used tags (optionally filtered)'],['tag <name>','items with a tag'],['today','daily view: meetings, priorities, tasks due'],['tasks [view]','tasks: open|today|upcoming|waiting|next|someday|done'],['inbox','captures + triage proposals awaiting review'],['map <topic>','open the mind map centered on a topic, #tag or id'],['groom','pending grooming suggestions'],['jobs','background job status (cron runs, agent jobs, alerts)'],['refresh','reload data in all windows'],['classic','back to the classic interface'],['theme <hub|graphite|ember>','switch color theme'],['retro [on|off]','old-school scanline mode'],['history','command history'],['clear','clear the screen  (Ctrl+L)']];
+const HELP=[['help','show this help'],['search <query>','hybrid knowledge search + matching tasks, people, tags'],['open <id|name|app>','open an item (or app) in its own window'],['new task <title>','create a task (same as classic New task; asks y to confirm)'],['new note <title> [-- text]','create a note (same as classic New note; asks y to confirm)'],['tags [filter]','most-used tags (optionally filtered)'],['tag <name>','items with a tag'],['today','daily view: meetings, priorities, tasks due'],['tasks [view]','tasks: open|today|upcoming|waiting|next|someday|done'],['inbox','captures + triage proposals awaiting review'],['map <topic>','open the mind map centered on a topic, #tag or id'],['groom','pending grooming suggestions'],['jobs','background job status (cron runs, agent jobs, alerts)'],['refresh','reload data in all windows'],['classic','back to the classic interface'],['theme <hub|graphite|ember>','switch color theme'],['retro [on|off]','old-school scanline mode'],['history','command history'],['clear','clear the screen  (Ctrl+L)']];
 const HKEY='metis.desktop.termhist.v1';
-let THIST=[];try{THIST=JSON.parse(localStorage.getItem(HKEY)||'[]');}catch(e){}
+let THIST=[],TPEND=null;try{THIST=JSON.parse(localStorage.getItem(HKEY)||'[]');}catch(e){}
 const pad=(s,n)=>s+' '.repeat(Math.max(1,n-s.length));
 const PS1=`<span class="ps1">owner<span class="d">@</span>metis <span class="p">~</span> <span class="d">$</span></span>`;
 function itemLine(n,extra=''){
@@ -40,7 +40,7 @@ function buildTerminal(body,w){
     else{
       const mm=v.match(/^(\s*\S+\s+)(.*)$/);const cmd=v.trim().split(/\s+/)[0];
       prefix=mm[1];word=mm[2];
-      pool=cmd==='tag'||cmd==='map'?TAGLIST:cmd==='open'?DESK_APPS:cmd==='tasks'?TASK_VIEWS:cmd==='theme'?THEMES.map(t=>t.id):cmd==='retro'?['on','off']:[];
+      pool=cmd==='new'?['task','note']:cmd==='tag'||cmd==='map'?TAGLIST:cmd==='open'?DESK_APPS:cmd==='tasks'?TASK_VIEWS:cmd==='theme'?THEMES.map(t=>t.id):cmd==='retro'?['on','off']:[];
     }
     const c=pool.filter(p=>p.toLowerCase().startsWith(word.toLowerCase())).slice(0,200);
     if(!c.length)return;
@@ -69,7 +69,11 @@ function buildTerminal(body,w){
       batch=0;print(PS1+' <span class="cmdl">'+esc(raw)+'</span>');scroll();
       const [cmd,...rest]=v.split(/\s+/);const arg=rest.join(' ');
       const spin=print('<span class="faint">…</span>','pending');
-      try{await exec(cmd,arg);}catch(err){print('error: '+esc(err.message),'err');}
+      try{
+        const pend=TPEND;TPEND=null;
+        if(pend&&/^(y|yes)$/i.test(v))await pend.go();
+        else{if(pend)print('<span class="faint">cancelled: '+esc(pend.what)+'</span>');if(!(pend&&/^(n|no)$/i.test(v)))await exec(cmd,arg);}
+      }catch(err){print('error: '+esc(err.message),'err');}
       spin.remove();scroll();
     });
     if(fromClick)focus();
@@ -107,6 +111,24 @@ function buildTerminal(body,w){
       const id=await resolveTopic(arg);
       if(id&&openWin('item',id,null,{quiet:true})){print(`<span class="ok">✓</span> opened ${esc(nodeInfo(id).label)} <span class="faint">(${esc(shortId(id))})</span>`);return;}
       print(`open: nothing matching "${esc(arg)}"`,'err');return;}
+    case 'new':{ // creates through the same endpoints as classic (POST /tasks, POST /notes); always asks first
+      const m=arg.match(/^(task|note)\s+(.+)$/i);
+      if(!m){print('usage: new task &lt;title&gt;  |  new note &lt;title&gt; [-- text]','err');return;}
+      const kind=m[1].toLowerCase();let title=m[2].trim(),text='';
+      if(kind==='note'){const i=title.indexOf(' -- ');if(i>=0){text=title.slice(i+4).trim();title=title.slice(0,i).trim();}}
+      if(!title){print('a title is required','err');return;}
+      if(title.length>500){print('title is too long (max 500 characters)','err');return;}
+      const what=`new ${kind} “${trunc(title,80)}”`;
+      TPEND={what,go:async()=>{
+        if(kind==='task'){const r=await post('/tasks',{title});const t=r.task||r;
+          if(t&&t.id){rememberTask(t);print(`<span class="ok">✓</span> created task <span class="lnk" data-open="task:${esc(t.id)}">${esc(shortId('task:'+t.id))}</span> ${esc(trunc(title,80))}`);}else print('<span class="ok">✓</span> task created');
+          invalidate('tasks:','counts');emit('tasks');loadCounts().catch(()=>{});}
+        else{const r=await post('/notes',{title,content_markdown:text?text+'\n':'# '+title+'\n',tags:[]});const id=r.id||(r.note&&r.note.id)||r.document_id;
+          if(id){remember('note:'+id,'note',title);print(`<span class="ok">✓</span> created note <span class="lnk" data-open="note:${esc(id)}">${esc(shortId('note:'+id))}</span> ${esc(trunc(title,80))} <span class="faint">· edit the text in the classic Knowledge page</span>`);}else print('<span class="ok">✓</span> note created');
+          invalidate('counts');loadCounts().catch(()=>{});}
+      }};
+      print(`<span class="warn">?</span> create ${esc(what)}? type <span class="acc">y</span> to confirm, anything else cancels`);
+      return;}
     case 'tags':{
       await loadTags();
       const lo=arg.replace(/^#/,'').toLowerCase(),list=TAGLIST.filter(t=>!lo||t.toLowerCase().includes(lo));
@@ -162,7 +184,7 @@ function buildTerminal(body,w){
       const aj=j.agent_jobs||[];print(`<span class="faint">agent jobs: ${aj.length?aj.filter(a=>a.status==='DONE').length+' done of last '+aj.length+' · latest '+ago(aj[0].created_at):'none'} · alerts: ${(al.alerts||[]).filter(a=>a.status!=='RESOLVED').length}</span>  <span class="lnk" data-run="open jobs">[open jobs]</span>`);
       return;}
     case 'refresh':_cache.clear();['counts','tasks','inbox','groom','jobs','refresh'].forEach(n=>emit(n));print('<span class="ok">✓</span> reloading all windows');return;
-    case 'classic':print('→ classic view','muted');setTimeout(()=>{location.href='/';},200);return;
+    case 'classic':print('→ classic view','muted');try{localStorage.setItem('metis.view.last','classic');}catch(e){}setTimeout(()=>{location.href='/';},200);return;
     case 'clear':out.innerHTML='';return;
     case 'theme':
       if(setTheme(arg.trim().toLowerCase()))print(`<span class="ok">✓</span> theme → ${esc(theme)}`);else print('usage: theme &lt;hub|graphite|ember&gt;  (green/cyan/amber also work)','err');return;

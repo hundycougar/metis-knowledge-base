@@ -46,7 +46,7 @@ function toast(msg,kind){const t=h(`<div class="toast${kind==='err'?' terr':''}"
 let authLost=false;
 function onAuthLost(){
   if(authLost)return;authLost=true;
-  const o=h(`<div id="authGone" role="alertdialog"><div><b>Signed out</b><p>Your Metis session has ended.</p><a class="btn pri" href="/login">Sign in again</a></div></div>`);
+  const o=h(`<div id="authGone" role="alertdialog"><div><b>Signed out</b><p>Your Metis session has ended.</p><a class="btn pri" href="/login?next=/desktop">Sign in again</a></div></div>`);
   document.body.appendChild(o);
 }
 async function api(path,opts={}){

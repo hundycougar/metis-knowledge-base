@@ -11,14 +11,23 @@ classic UI's existing endpoints only.
 * ``GET /desktop/entity/{id}``: one task, project, memory, knowledge item, concept or area.
 * ``GET /desktop/jobs``: real background-job status: cron run results (the ``=== <start> rc=N``
   lines that run-job.sh writes; job output is never read), agent jobs, LLM activity by purpose,
-  nudges and grooming runs.
+  nudges and grooming runs, plus each job's schedule parsed from the crontab (read-only mount;
+  only the job name and its five schedule fields are used, never the command line).
+* ``GET /desktop/weather``: Pensacola, FL conditions + forecast from Open-Meteo (free, no key),
+  cached in memory for 30 minutes. The NWS API that trip_assistant.py uses answers 403 from this
+  server, so it is not used here. No database access.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from statistics import median
 from uuid import UUID
@@ -265,6 +274,7 @@ def entity(ident: str) -> dict[str, object]:
     queries = {
         "TASK": "select t.title as label, t.status, t.due_at, t.description, t.completed_at,"
                 " t.recurrence_rule, t.importance, t.urgency, t.project_id,"
+                " t.area_id, t.estimated_minutes, t.scheduled_at, t.waiting_for_person_id,"
                 " (select pr.title from projects pr where pr.id=t.project_id) as project,"
                 " (select a.name from areas a where a.id=t.area_id) as area,"
                 " (select p.display_name from people p where p.id=t.waiting_for_person_id) as waiting_for"
@@ -383,8 +393,283 @@ def jobs() -> dict[str, object]:
     return {
         "generated_at": now.isoformat(),
         "cron": _cron_status(now),
+        "schedule": _crontab_schedules(now),
         "agent_jobs": [_clean(r) for r in agent],
         "llm": [_clean(r) for r in llm],
         "nudges": [_clean(r) for r in nudges],
         "grooming_runs": [_clean(r) for r in grooming],
     }
+
+
+# ---------------------------------------------------------------- crontab schedule
+
+_CRONTAB_ENV = "METIS_CRONTAB"
+_CENTRAL = ZoneInfo("America/Chicago")
+_NAMES = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
+    "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    "sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6,
+}
+_ENV_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
+_MACROS = {"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *", "@monthly": "0 0 1 * *",
+           "@weekly": "0 0 * * 0", "@daily": "0 0 * * *", "@midnight": "0 0 * * *",
+           "@hourly": "0 * * * *"}
+
+
+def _cron_field(text: str, low: int, high: int) -> set[int] | None:
+    """One cron field -> the set of allowed values (None = '*' unrestricted)."""
+    if text == "*":
+        return None
+    out: set[int] = set()
+    for part in text.split(","):
+        rng, _, step_text = part.partition("/")
+        step = int(step_text) if step_text else 1
+        if step < 1:
+            raise ValueError("bad step")
+        if rng == "*":
+            start, end = low, high
+        elif "-" in rng:
+            a, b = rng.split("-", 1)
+            start, end = _cron_value(a), _cron_value(b)
+        else:
+            start = _cron_value(rng)
+            end = high if step_text else start
+        if start < low or end > high or start > end:
+            raise ValueError("out of range")
+        out.update(range(start, end + 1, step))
+    return out
+
+
+def _cron_value(text: str) -> int:
+    text = text.strip().lower()
+    return _NAMES[text] if text in _NAMES else int(text)
+
+
+def parse_cron(expr: str) -> dict[str, set[int] | None]:
+    fields = expr.split()
+    if len(fields) != 5:
+        raise ValueError("need five fields")
+    dow = _cron_field(fields[4], 0, 7)
+    if dow is not None and 7 in dow:
+        dow = (dow - {7}) | {0}
+    return {"minute": _cron_field(fields[0], 0, 59), "hour": _cron_field(fields[1], 0, 23),
+            "dom": _cron_field(fields[2], 1, 31), "month": _cron_field(fields[3], 1, 12),
+            "dow": dow, "dom_star": fields[2] == "*", "dow_star": fields[4] == "*"}
+
+
+def _day_ok(spec: dict, day: datetime) -> bool:
+    if spec["month"] is not None and day.month not in spec["month"]:
+        return False
+    dom_ok = spec["dom"] is None or day.day in spec["dom"]
+    dow_ok = spec["dow"] is None or (day.isoweekday() % 7) in spec["dow"]
+    if not spec["dom_star"] and not spec["dow_star"]:
+        return dom_ok or dow_ok  # cron: both restricted -> either matches
+    return dom_ok and dow_ok
+
+
+def next_runs(expr: str, after: datetime, zone: ZoneInfo = _CENTRAL, count: int = 1) -> list[datetime]:
+    """The next ``count`` wall-clock matches of a cron expression in ``zone`` (searches 400 days)."""
+    spec = parse_cron(expr)
+    minutes = sorted(spec["minute"]) if spec["minute"] is not None else list(range(60))
+    hours = sorted(spec["hour"]) if spec["hour"] is not None else list(range(24))
+    local = after.astimezone(zone).replace(tzinfo=None, second=0, microsecond=0) + timedelta(minutes=1)
+    found: list[datetime] = []
+    day = local.replace(hour=0, minute=0)
+    for _ in range(400):
+        if _day_ok(spec, day):
+            for hh in hours:
+                for mm in minutes:
+                    cand = day.replace(hour=hh, minute=mm)
+                    if cand < local:
+                        continue
+                    aware = cand.replace(tzinfo=zone)
+                    if found and aware <= found[-1]:
+                        continue
+                    found.append(aware)
+                    if len(found) >= count:
+                        return found
+        day += timedelta(days=1)
+    return found
+
+
+def describe_cron(expr: str) -> str:
+    """A short human reading of the common shapes; falls back to the expression itself."""
+    m, h, dom, mon, dow = expr.split()
+    days = {"*": "", "1": " Mon", "0": " Sun", "7": " Sun", "1-5": " weekdays", "6": " Sat"}
+    when_days = days.get(dow, f" dow {dow}") if dom == "*" and mon == "*" else ""
+    if dom != "*" or mon != "*":
+        return expr
+    if h == "*" and dow == "*":
+        if m.startswith("*/"):
+            return f"every {m[2:]} min"
+        vals = m.split(",")
+        if len(vals) > 1 and all(v.isdigit() for v in vals):
+            gaps = {(int(b) - int(a)) for a, b in zip(vals, vals[1:])}
+            if len(gaps) == 1 and 60 % len(vals) == 0:
+                return f"every {60 // len(vals)} min (:{int(vals[0]):02d})"
+            return "hourly at " + ", ".join(f":{int(v):02d}" for v in vals)
+        if m.isdigit():
+            return f"hourly at :{int(m):02d}"
+        return expr
+    if all(x.isdigit() for x in m.split(",")) and all(x.isdigit() for x in h.split(",")):
+        hs = [int(x) for x in h.split(",")]
+        ms = [int(x) for x in m.split(",")]
+        if len(hs) > 2 and len(ms) == 1:
+            gaps = {b - a for a, b in zip(hs, hs[1:])}
+            if len(gaps) == 1:
+                return f"every {gaps.pop()}h at :{ms[0]:02d} (from {hs[0]:02d}:{ms[0]:02d})" + when_days
+        times = ", ".join(f"{hh:02d}:{mm:02d}" for hh in hs for mm in ms)
+        return ("daily " + times) if dow == "*" else f"every{when_days} {times}"
+    return expr
+
+
+def _crontab_schedules(now: datetime) -> dict[str, object]:
+    path = os.environ.get(_CRONTAB_ENV, "").strip()
+    if not path or not Path(path).is_file():
+        return {"available": False, "reason": "the crontab is not mounted into the UI container"}
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"available": False, "reason": "the crontab could not be read"}
+    env: dict[str, str] = {}
+    zone = _CENTRAL
+    out: dict[str, list[dict]] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = _ENV_LINE.match(line)
+        if match and not line.split()[0][:1].isdigit() and not line.startswith(("*", "@")):
+            key, value = match.group(1), match.group(2).strip().strip('"').strip("'")
+            if key == "CRON_TZ":
+                try:
+                    zone = ZoneInfo(value)
+                except Exception:
+                    pass
+            elif key == "J":  # only the job-runner path is kept, never other variables
+                env["J"] = value
+            continue
+        parts = line.split()
+        if parts[0] in _MACROS:
+            expr, rest = _MACROS[parts[0]], parts[1:]
+        elif len(parts) >= 6:
+            expr, rest = " ".join(parts[:5]), parts[5:]
+        else:
+            continue
+        runner = rest[0] if rest else ""
+        if runner == "$J" or runner.endswith("/run-job.sh") or runner == env.get("J"):
+            name = rest[1] if len(rest) > 1 else ""
+        else:
+            continue  # not a run-job.sh job: nothing safe to name it by
+        if not _JOB_NAME.match(name):
+            continue
+        try:
+            nxt = next_runs(expr, now, zone, 1)
+            desc = describe_cron(expr)
+        except (ValueError, KeyError):
+            nxt, desc = [], expr
+        out.setdefault(name, []).append({
+            "expr": expr, "describe": desc,
+            "next_run": nxt[0].isoformat() if nxt else None,
+        })
+    schedules = []
+    for name, entries in out.items():
+        upcoming = [e["next_run"] for e in entries if e["next_run"]]
+        schedules.append({"name": name, "entries": entries,
+                          "next_run": min(upcoming, key=lambda v: datetime.fromisoformat(v)) if upcoming else None})
+    return {"available": True, "timezone": str(zone.key), "jobs": schedules}
+
+
+@router.get("/schedule")
+def schedule() -> dict[str, object]:
+    return _crontab_schedules(datetime.now(timezone.utc))
+
+
+# ---------------------------------------------------------------- weather
+
+_WEATHER_TTL = 30 * 60
+_WEATHER_RETRY = 5 * 60
+_WEATHER_STALE_MAX = 6 * 60 * 60
+_WEATHER_URL = (
+    "https://api.open-meteo.com/v1/forecast?latitude=30.4213&longitude=-87.2169"
+    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,"
+    "wind_speed_10m,wind_gusts_10m,precipitation,is_day"
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
+    "sunrise,sunset&forecast_days=3"
+    "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch"
+    "&timezone=America%2FChicago"
+)
+_WMO = {
+    0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Freezing fog",
+    51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle",
+    57: "Freezing drizzle", 61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain",
+    67: "Freezing rain", 71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains",
+    80: "Rain showers", 81: "Rain showers", 82: "Violent rain showers", 85: "Snow showers",
+    86: "Snow showers", 95: "Thunderstorms", 96: "Thunderstorms with hail",
+    99: "Thunderstorms with hail",
+}
+_weather_lock = threading.Lock()
+_weather_cache: dict[str, object] = {"at": 0.0, "data": None, "failed_at": 0.0, "error": None}
+
+
+def _fetch_weather() -> dict[str, object]:
+    request = Request(_WEATHER_URL, headers={"User-Agent": "Metis personal assistant (self-hosted)"})
+    with urlopen(request, timeout=8) as response:  # noqa: S310 - fixed Open-Meteo URL
+        raw = json.loads(response.read(512 * 1024))
+    cur = raw.get("current") or {}
+    daily = raw.get("daily") or {}
+    days = []
+    for i, day in enumerate(daily.get("time") or []):
+        def pick(key: str):
+            values = daily.get(key) or []
+            return values[i] if i < len(values) else None
+        code = pick("weather_code")
+        days.append({
+            "date": day, "code": code, "summary": _WMO.get(code, "—") if code is not None else "—",
+            "high_f": pick("temperature_2m_max"), "low_f": pick("temperature_2m_min"),
+            "precip_prob": pick("precipitation_probability_max"),
+            "sunrise": pick("sunrise"), "sunset": pick("sunset"),
+        })
+    code = cur.get("weather_code")
+    return {
+        "location": "Pensacola, FL",
+        "timezone": "America/Chicago",
+        "source": "Open-Meteo",
+        "observed_at": cur.get("time"),
+        "current": {
+            "temp_f": cur.get("temperature_2m"), "feels_f": cur.get("apparent_temperature"),
+            "humidity": cur.get("relative_humidity_2m"), "code": code,
+            "summary": _WMO.get(code, "—") if code is not None else "—",
+            "wind_mph": cur.get("wind_speed_10m"), "gust_mph": cur.get("wind_gusts_10m"),
+            "precip_in": cur.get("precipitation"), "is_day": cur.get("is_day"),
+        },
+        "days": days,
+    }
+
+
+def weather_payload(now: float | None = None, fetch=_fetch_weather) -> dict[str, object]:
+    now = time.time() if now is None else now
+    with _weather_lock:
+        data, at = _weather_cache["data"], float(_weather_cache["at"] or 0)
+        if data is not None and now - at < _WEATHER_TTL:
+            return {"available": True, **data, "fetched_at": at, "cached": True}
+        if now - float(_weather_cache["failed_at"] or 0) >= _WEATHER_RETRY:
+            try:
+                data = fetch()
+                _weather_cache.update(at=now, data=data, failed_at=0.0, error=None)
+                return {"available": True, **data, "fetched_at": now, "cached": False}
+            except Exception as error:  # network, HTTP or JSON problems: report, never raise
+                _weather_cache.update(failed_at=now, error=type(error).__name__)
+        data, at = _weather_cache["data"], float(_weather_cache["at"] or 0)
+        if data is not None and now - at < _WEATHER_STALE_MAX:
+            return {"available": True, **data, "fetched_at": at, "cached": True, "stale": True}
+        return {"available": False, "reason": "weather service unreachable"
+                f" ({_weather_cache['error'] or 'unknown error'})"}
+
+
+@router.get("/weather")
+def weather() -> dict[str, object]:
+    out = weather_payload()
+    if out.get("fetched_at"):
+        out["fetched_at"] = datetime.fromtimestamp(float(out["fetched_at"]), timezone.utc).isoformat()
+    return out

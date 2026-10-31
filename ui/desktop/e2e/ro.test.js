@@ -1,7 +1,7 @@
 // Read-only staging (prod data, DB session forced read-only, staging-only login): 127.0.0.1:8788
 const {chromium}=require('playwright-core');const fs=require('fs');
 const BASE=process.env.BASE||'http://127.0.0.1:8788';const OUT='/workspace/metis-desktop-prod/';
-const PW=fs.readFileSync('/workspace/metis-desktop-build/.stage.password','utf8').trim();
+const PW=fs.readFileSync('/workspace/metis-desktop2-build/.stage.password','utf8').trim();
 let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++;};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
@@ -12,10 +12,11 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  p.on('pageerror',e=>errs.push('pageerror: '+e.message));
  p.on('response',r=>{if(r.url().includes('/api/')&&r.status()>=400)apiFail.push(r.status()+' '+r.request().method()+' '+r.url().replace(BASE,''));});
  // 1. login redirect
- await p.goto(BASE+'/desktop');ok(new URL(p.url()).pathname==='/login','unauthenticated /desktop -> '+new URL(p.url()).pathname);
+ await p.goto(BASE+'/desktop');ok(new URL(p.url()).pathname==='/login'&&new URL(p.url()).search==='?next=/desktop','unauthenticated /desktop -> '+new URL(p.url()).pathname+new URL(p.url()).search);
  await p.fill('input[name=username]','stage');await p.fill('input[name=password]',PW);
  await Promise.all([p.waitForNavigation(),p.click('form button, form [type=submit]')]);
- ok(new URL(p.url()).pathname==='/','login lands on classic /');
+ ok(new URL(p.url()).pathname==='/desktop','login returns to /desktop (next)');
+ await p.evaluate(()=>localStorage.removeItem('metis.view.last'));await p.goto(BASE+'/');ok(new URL(p.url()).pathname==='/','classic / loads');
  await p.waitForTimeout(2500);
  // 2. classic pages still load + desktop link
  const link=await p.$('a[href="/desktop"]');ok(!!link,'classic topbar has Desktop view link');

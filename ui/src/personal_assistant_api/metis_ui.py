@@ -13,12 +13,13 @@ and publishes the host port on 127.0.0.1).
 
 from __future__ import annotations
 
+import html
 import os
 import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -57,6 +58,23 @@ _SLIDE_WHEN_REMAINING = 6 * 60 * 60
 _LOGIN_LIMIT = 10
 _LOGIN_WINDOW = 15 * 60
 _MAX_PASSWORD_CHARS = 1024
+# Where a signed-out visit may ask to return to after login (``/login?next=...``). Only these
+# same-origin pages are accepted, so ``next`` can never become an open redirect.
+_NEXT_PATHS = {"/", "/desktop", "/desktop/"}
+
+
+def safe_next(value: object) -> str | None:
+    """Return ``value`` when it is one of the app's own pages, else None (no open redirect)."""
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return None
+    if any(not ch.isprintable() or ch in "\\\t\r\n" for ch in value):
+        return None
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc or parts.query or parts.fragment:
+        return None
+    if not value.startswith("/") or value.startswith("//"):
+        return None
+    return value if value in _NEXT_PATHS else None
 
 
 class _LoginThrottle:
@@ -190,12 +208,15 @@ if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").match
 """
 
 
-def _login_page(error: str = "") -> str:
-    # ``error`` is one of the fixed sentences below, never a request value.
+def _login_page(error: str = "", next_path: str | None = None) -> str:
+    # ``error`` is one of the fixed sentences below, never a request value. ``next_path`` has
+    # already been through safe_next (one of the app's own pages) and is escaped anyway.
     message = f'<p class="error">{error}</p>' if error else ""
+    next_value = html.escape(next_path or "", quote=True)
     body = f"""
 <main class="metis-login">
   <form method="post" action="/login">
+    <input type="hidden" name="next" id="metis-next" value="{next_value}">
     <h1>Metis</h1>
     <p>Sign in to your notes, tasks, and the rest of the harness.</p>
     {message}
@@ -208,6 +229,15 @@ def _login_page(error: str = "") -> str:
     <button type="submit">Sign in</button>
   </form>
 </main>
+<script>
+// Desktop view: with no explicit ?next, return to the view that was used last on this device.
+(function () {{
+  try {{
+    var n = document.getElementById("metis-next");
+    if (n && !n.value && localStorage.getItem("metis.view.last") === "desktop") n.value = "/desktop";
+  }} catch (e) {{}}
+}})();
+</script>
 """
     # The worker is registered here too: an installed app or a first visit lands on /login,
     # and Chrome offers "Install app" from whichever page it is on.
@@ -224,11 +254,25 @@ def _app_page(fixtures: bool) -> str:
 <header class="metis-topbar">
   <strong>Metis</strong>
   <span style="display:flex;align-items:center;gap:0.75rem">
-    <a href="/desktop" title="Open the desktop view (beta)" style="font-size:0.875rem;color:inherit;opacity:0.8">Desktop view <small style="font-size:0.7rem;border:1px solid currentColor;border-radius:0.25rem;padding:0 0.2rem">beta</small></a>
+    <a href="/desktop" id="metis-desktop-link" title="Open the desktop view (beta)" style="font-size:0.875rem;color:inherit;opacity:0.8">Desktop view <small style="font-size:0.7rem;border:1px solid currentColor;border-radius:0.25rem;padding:0 0.2rem">beta</small></a>
     <form method="post" action="/logout"><button type="submit">Log out</button></form>
   </span>
 </header>
 {banner}
+<script>
+// Desktop view preference (localStorage "metis.view.last"): never redirects; when the desktop
+// was used last, the top-bar link reads "Back to desktop" so it is one click away.
+(function () {{
+  try {{
+    var a = document.getElementById("metis-desktop-link");
+    if (a && localStorage.getItem("metis.view.last") === "desktop") {{
+      a.firstChild.nodeValue = "\u2190 Back to desktop ";
+      a.style.opacity = "1";
+      a.style.fontWeight = "600";
+    }}
+  }} catch (e) {{}}
+}})();
+</script>
 <div id="root"></div>
 <script src="/assets/react.production.min.js"></script>
 <script src="/assets/react-dom.production.min.js"></script>
@@ -312,7 +356,9 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
             )
         if payload is None:
             if _wants_document(request) and path in {"/", "/desktop", "/desktop/"}:
-                return RedirectResponse("/login", status_code=303)
+                # "/" keeps the plain /login; other pages ask to come back after login.
+                target = "/login" if path == "/" else "/login?next=" + quote(path, safe="/")
+                return RedirectResponse(target, status_code=303)
             return JSONResponse({"detail": "Authentication required"}, status_code=401)
         unsafe = request.method in {"POST", "PUT", "PATCH", "DELETE"}
         if unsafe and not _origin_ok(request, settings):
@@ -337,8 +383,9 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
         return {"status": "ok"}
 
     @app.get("/login", response_class=HTMLResponse)
-    def login_form() -> HTMLResponse:
-        return HTMLResponse(_login_page(""), headers={"Cache-Control": "no-store"})
+    def login_form(request: Request) -> HTMLResponse:
+        next_path = safe_next(request.query_params.get("next"))
+        return HTMLResponse(_login_page("", next_path), headers={"Cache-Control": "no-store"})
 
     @app.post("/login")
     async def login(request: Request) -> Response:
@@ -347,17 +394,18 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
         form = await request.form()
         username = str(form.get("username") or "")
         password = str(form.get("password") or "")
+        next_path = safe_next(form.get("next"))
         client = request.client.host if request.client else "unknown"
         now_f = time.time()
         if app.state.throttle.too_many(client, now_f):
-            page = _login_page("Too many attempts. Try again later.")
+            page = _login_page("Too many attempts. Try again later.", next_path)
             return HTMLResponse(page, status_code=429, headers={"Cache-Control": "no-store"})
         too_long = len(password) > _MAX_PASSWORD_CHARS
         checked = password[:_MAX_PASSWORD_CHARS]
         if too_long or not credentials_match(username, checked, settings):
             app.state.throttle.record_failure(client, now_f)
             return HTMLResponse(
-                _login_page("Invalid credentials."),
+                _login_page("Invalid credentials.", next_path),
                 status_code=401,
                 headers={"Cache-Control": "no-store"},
             )
@@ -369,7 +417,7 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
             idle_expires_at=now + IDLE_SECONDS,
             absolute_expires_at=now + ABSOLUTE_SECONDS,
         )
-        response = RedirectResponse("/", status_code=303)
+        response = RedirectResponse(next_path or "/", status_code=303)
         _cookie(response, token, settings, ABSOLUTE_SECONDS)
         return response
 

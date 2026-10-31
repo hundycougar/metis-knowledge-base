@@ -230,7 +230,7 @@ const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',
 function renderLauncher(){
   const c=COUNTS||{};
   launcher.innerHTML=`<div class="lhead"><div class="av">M</div><div><b>Metis</b> <span class="beta">beta</span><div>${COUNTS?`${c.documents??'?'} notes · ${c.open_tasks??'?'} open tasks · ${c.tags??TAGLIST.length} tags`:'loading…'}</div></div>
-     <a class="classic" href="/" title="Back to the classic Metis interface">← Classic view</a></div>
+     <a class="classic" href="/" onclick="try{localStorage.setItem('metis.view.last','classic')}catch(e){}" title="Back to the classic Metis interface">← Classic view</a></div>
    <div class="lsw">${icon('search',2)}<input id="lsearch" placeholder="Search apps &amp; items…" aria-label="Search apps and items" autocomplete="off"></div>
    <div id="lres"></div>
    <div class="lsec"><h4>Windows</h4><div class="lgrid">
@@ -329,10 +329,10 @@ window.addEventListener('resize',()=>{clearTimeout(wallT);wallT=setTimeout(drawW
 
 /* ================= persistence ================= */
 const LS='metis.desktop.layout.v1';
-let saveT=null;
+let saveT=null,layoutReady=false; // nothing is saved until the saved layout has been restored
 function save(){if(restoring)return;clearTimeout(saveT);saveT=setTimeout(saveNow,120);}
 function saveNow(){
-  if(restoring)return;
+  if(restoring||!layoutReady)return;
   const data={theme,retro:retroOn,active:WM.active?WM.active.key:null,
     wins:[...WM.wins.values()].map(w=>({kind:w.kind,arg:w.arg||null,label:w.arg&&NODES.get(w.arg)?NODES.get(w.arg).label:null,x:Math.round(w.x),y:Math.round(w.y),w:Math.round(w.w),h:Math.round(w.h),min:w.min,max:w.max,snap:w.snap,z:w.z}))};
   try{localStorage.setItem(LS,JSON.stringify(data));}catch(e){}
@@ -359,7 +359,7 @@ function loadLayout(){
       const a=data.active&&WM.wins.get(data.active);if(a&&!a.min)focusWin(a,false);
     }else if(!data){defaultLayout();}
   }finally{restoring=false;}
-  saveNow();
+  layoutReady=true;saveNow();
 }
 function resetLayout(){
   restoring=true;

@@ -8,6 +8,8 @@
 # 2026-10-30: image metis-ui-test:grooming-20261030 = attachments image + tag grooming (grooming.py, core/AI-job tag vocabulary). Rollback: tag attachments-20261026; plugin files from .pre-grooming-20261030.
 # 2026-10-31: image metis-ui-test:desktop-20261031 = grooming image + alternate /desktop view (metis_ui_static/desktop, read-only
 #   metis_desktop.py endpoints) + cron log mount for the Jobs window. Rollback: cp run-ui.sh.pre-desktop-20261031 run-ui.sh; rerun.
+# 2026-10-31 (phase 2): image metis-ui-test:desktop2-20261031 = login ?next= (allowlisted), weather, task editing, inbox discard,
+#   read-only crontab schedule mount for Jobs. Rollback: cp run-ui.sh.pre-desktop2-20261031 run-ui.sh; rerun (image desktop-20261031).
 # Rollback: change the tag below back to metis-ui-test:pwa-20261026 (or ce0b05fb) and rerun this script;
 #   restore plugin_api.py / dist/index.js from their .pre-attachments-20261026 copies.
 set -e
@@ -21,4 +23,5 @@ docker run -d --name metis-ui-test --restart unless-stopped \
   -v /home/box/.hermes/plugins/personal-assistant/dashboard/images:/images \
   -v /home/box/metis/personal-assistant-design/var/imports:/imports:ro \
   -v /home/box/metis/logs/cron:/cronlogs:ro -e METIS_CRON_LOG_DIR=/cronlogs \
-  metis-ui-test:desktop-20261031 uv run --no-sync python -m personal_assistant_api.metis_ui
+  -v /var/spool/cron/crontabs:/crontabs:ro -e METIS_CRONTAB=/crontabs/box \
+  metis-ui-test:desktop2-20261031 uv run --no-sync python -m personal_assistant_api.metis_ui

@@ -131,3 +131,28 @@ An alternate "hacker desktop" interface at `https://metis.tail8bf3d1.ts.net:8787
 - **Tests**: `ui/desktop/e2e/` holds the Playwright scripts. `ro.test.js` runs against a read-only staging container on prod data.
   `rw*.test.js` run only against a staging container on the scratch DB `assistant_groomtest`. Start both with
   `ui/desktop/staging/start-staging.sh`, which uses a staging-only login whose env file is not committed.
+
+### Desktop phase 2 (2026-10-31, image `metis-ui-test:desktop2-20261031`)
+
+- **Login return**: when you are signed out, `/desktop` redirects to `/login?next=/desktop`. `next` is validated against an
+  allowlist (`/`, `/desktop`), so absolute URLs, `//host`, backslashes, queries and other paths fall back to `/`.
+  The desktop records `metis.view.last` in localStorage. A plain `/login` then pre-fills `next=/desktop`, and the classic top-bar link reads
+  "← Back to desktop". Classic is never force-redirected.
+- **Weather** in Today: Pensacola, FL from Open-Meteo, fetched server-side (`desktop/weather`). It is cached for 30 minutes and
+  stale data is served for up to 6 hours. NWS returns 403 from this server.
+- **Task editing** (✎ in Tasks rows and the item window) uses the same `PATCH /tasks/{id}` as classic. It covers title, notes, due, estimate,
+  importance and urgency presets, project, queue, and tags (with the classic tag picker: existing-tag autocomplete, and an explicit
+  "Create new tag"). It also edits status, limited to non-terminal statuses. Only changed fields are sent, after a confirm that lists them.
+- **Inbox**: a "file as" select (task/note/reference/discard) with a title field, and a 🗑 discard button that sends
+  `approve {action: DISCARD}`. The capture is marked processed and never erased. Everything needs a two-click confirm.
+- **Jobs** shows the real crontab schedule. `desktop/schedule` parses the read-only mounted `METIS_CRONTAB`
+  (`/var/spool/cron/crontabs/box`, `CRON_TZ=America/Chicago`) for `$J <job>` lines. It returns readable schedules and
+  next runs in CT. Command lines are never returned.
+- **Polish**: long tags are ellipsised. In the mind map, more than 5 children of one type fold into a "+N more <type>" group
+  node that expands on click. Labels are truncated to 28 chars, with the full label in a tooltip.
+- **Terminal**: `new task <title>` and `new note <title> [-- text]` use the same `POST /tasks` and `/notes` as classic,
+  and each asks y/N first.
+- Also fixed: reloading before the saved layout finished restoring could save an empty layout.
+- **Deploy**: build `ui/image/Dockerfile.desktop2-layer`, then run `ui/run-ui.sh`, which adds the
+  `/var/spool/cron/crontabs:/crontabs:ro` mount. **Rollback**: restore `run-ui.sh.pre-desktop2-20261031` (image `desktop-20261031`) and rerun it.
+- **Tests**: `ro2.test.js` runs on read-only staging. `rw3.test.js` runs on the scratch DB and checks task edit, discard, file-as and terminal new.

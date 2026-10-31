@@ -14,7 +14,7 @@ function taskRow(t,opts={}){
   return `<div class="row${done?' done':''}"><input type="checkbox" class="cb" data-toggle="${esc(t.id)}" ${done?'checked':''} ${dis||t.status==='CANCELLED'?'disabled title="recurring/cancelled tasks are reopened from the classic view"':''} aria-label="Mark ${esc(t.title)} ${done?'not done':'done'}">
     <span class="tt" data-open="task:${esc(t.id)}">${esc(t.title)}${rec?' <span class="faint" title="recurring">↻</span>':''}</span>
     ${opts.tags&&t.tags&&t.tags.length?`<span>${t.tags.slice(0,1).map(x=>`<span class="chip tag" data-tag="${esc(x)}">${esc(x)}</span>`).join('')}</span>`:''}
-    <span class="st ${stCls(t.status)}">${esc(String(t.status||'').toLowerCase())}</span><span class="due">${esc(fmtDue(t.due_at))}</span></div>`;
+    <span class="st ${stCls(t.status)}">${esc(String(t.status||'').toLowerCase())}</span><span class="due">${esc(fmtDue(t.due_at))}</span>${opts.edit&&!done?`<button class="ed" data-edit="${esc(t.id)}" title="Edit task" aria-label="Edit ${esc(t.title)}">✎</button>`:''}</div>`;
 }
 const TASKS_BY_ID=new Map();
 async function setTaskDone(id,done){
@@ -29,7 +29,9 @@ async function setTaskDone(id,done){
 }
 function wireTasks(root){
   root.addEventListener('change',e=>{const c=e.target.closest('[data-toggle]');if(!c)return;c.disabled=true;setTaskDone(c.dataset.toggle,c.checked);});
+  root.addEventListener('click',e=>{const b=e.target.closest('[data-edit]');if(!b||b.closest('.tedit'))return;e.stopPropagation();editTask(b.dataset.edit);});
 }
+function editTask(id){const t=TASKS_BY_ID.get(id);if(t)rememberTask(t);const w=openWin('item','task:'+id);if(w&&w.api&&w.api.edit)w.api.edit();}
 const track=list=>{list.forEach(t=>TASKS_BY_ID.set(t.id,t));return list;};
 function onBus(names,fn){names.forEach(n=>bus.addEventListener(n,fn));return()=>names.forEach(n=>bus.removeEventListener(n,fn));}
 
@@ -40,11 +42,11 @@ function buildToday(body){
   const draw=async()=>{
     if(busy)return;busy=true;
     try{
-      const [d,tk]=await Promise.all([cached('daily',60000,()=>get('/daily')),loadTasks('view=today').then(track)]);
+      const [d,tk,wx]=await Promise.all([cached('daily',60000,()=>get('/daily')),loadTasks('view=today').then(track),loadWeather().catch(()=>null)]);
       await loadCounts().catch(()=>{});
       const c=COUNTS||{},r=REVIEW||{},mt=d.meetings||[],pr=d.priorities||[],otd=d.on_this_day||[];
       const nowHM=new Date().toLocaleTimeString('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit'});
-      root.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${d.one_thing?'one thing: '+esc(trunc(pick(d.one_thing),120)):'Central time · '+esc(fmtClock())}</div></div></div>
+      root.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${wx&&wx.available?wxLine(wx):'<span class="faint" title="'+esc(wx&&wx.reason||'weather unavailable')+'">weather unavailable</span>'} · <span class="faint">${esc(fmtClock())} CT</span></div>${d.one_thing?`<div class="wx">one thing: ${esc(trunc(pick(d.one_thing),120))}</div>`:''}</div></div>
        <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const past=hm&&hm<nowHM;return `<div class="ev${past?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:'<div class="faint">no meetings today</div>'}
        ${pr.length?`<h3 class="sec">Priorities</h3><div class="rows">${pr.slice(0,8).map(p=>`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
        <h3 class="sec">Due today · ${tk.length}</h3><div class="rows">${tk.slice(0,12).map(t=>taskRow(t)).join('')||'<div class="faint">nothing due today</div>'}</div>
@@ -57,7 +59,7 @@ function buildToday(body){
     finally{busy=false;}
   };
   root.addEventListener('click',e=>{const a=e.target.closest('[data-openapp]');if(a)openWin(a.dataset.openapp);if(e.target.closest('[data-act="retry"]')){invalidate('daily');draw();}});
-  draw();const t=setInterval(()=>{invalidate('daily');draw();},300000);
+  draw();const t=setInterval(()=>{invalidate('daily','wx');draw();},300000);
   const un=onBus(['tasks','inbox','counts-changed','refresh'],draw);
   return{destroy:()=>{un();clearInterval(t);}};
 }
@@ -78,11 +80,15 @@ function buildInbox(body){
          ${pp.title?`<div><b>${esc(pp.title)}</b></div>`:''}<div class="muted clip3">${esc(trunc(p.captured_text,300))}</div>
          ${p.rationale?`<div class="faint" style="font-size:11.5px;margin-top:4px"><i>${esc(trunc(p.rationale,200))}</i></div>`:''}
          <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${(pp.tags||[]).map(t=>`<span class="chip tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}${pp.due_date?`<span class="chip">due ${esc(pp.due_date)}</span>`:''}</div>
-         <div class="acts">${act==='DISCARD'?'<span class="faint">discard proposals are handled in the classic Review page</span>':`<button class="btn pri" data-act="approve">✓ approve as ${esc(act.toLowerCase())}</button>`}<button class="btn ghost" data-act="reject">✕ dismiss</button></div></div>`;}).join('')+
+         <div class="fileas"><label>file as <select class="into" data-f="action">${['TASK','NOTE','REFERENCE','DISCARD'].map(a=>`<option value="${a}"${a===act?' selected':''}>${a.toLowerCase()}</option>`).join('')}</select></label>
+           <input class="in ptitle" data-f="title" value="${esc(pp.title||'')}" placeholder="title" aria-label="Title"${act==='DISCARD'?' hidden':''}></div>
+         <div class="acts"><button class="btn pri" data-act="approve">${act==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+esc(act.toLowerCase())}</button><button class="btn ghost" data-act="reject">✕ reject</button><button class="btn ghost del" data-act="discard" title="Junk: discard the capture (marked processed, never erased)">🗑 discard</button></div></div>`;}).join('')+
        I.map(i=>`<div class="card" data-iid="${esc(i.id)}"><div class="src">capture · ${esc(fmtWhen(i.captured_at))}${i.attachment?' · 📎 attachment':''}</div><div class="clip3">${esc(trunc(i.captured_text,300))}</div>
          <div class="acts"><button class="btn pri" data-act="convert">→ make task</button><button class="btn ghost" data-act="process">mark reviewed</button></div></div>`).join('');
     }catch(e){root.innerHTML=errHTML(e,true);}
   };
+  root.addEventListener('change',e=>{const s=e.target.closest('[data-f="action"]');if(!s)return;const card=s.closest('.card');const v=s.value;
+    $('.ptitle',card).hidden=v==='DISCARD';const ap=$('[data-act="approve"]',card);ap.dataset.armed='';ap.classList.remove('arm');ap.textContent=v==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+v.toLowerCase();});
   root.addEventListener('click',async e=>{
     const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
     if(a==='retry'){draw();return;}
@@ -91,12 +97,19 @@ function buildInbox(body){
     card.querySelectorAll('button').forEach(x=>x.disabled=true);
     try{
       if(card.dataset.pid){const id=card.dataset.pid;
-        if(a==='approve')await post('/proposals/'+id+'/approve',{});else if(a==='reject')await post('/proposals/'+id+'/reject',{});
+        const p=P.find(x=>x.id===id)||{},pp=p.proposed||{};
+        if(a==='approve'){ // send only what changed, like classic Review
+          const body={},act=$('[data-f="action"]',card).value,title=$('.ptitle',card).value;
+          if(act!==p.action)body.action=act;if(act!=='DISCARD'&&title!==(pp.title||''))body.title=title;
+          await post('/proposals/'+id+'/approve',body);b.dataset.done=act;}
+        else if(a==='discard')await post('/proposals/'+id+'/approve',{action:'DISCARD'});
+        else if(a==='reject')await post('/proposals/'+id+'/reject',{});
       }else{const id=card.dataset.iid;
         if(a==='convert')await post('/inbox/'+id+'/convert',{});else if(a==='process')await post('/inbox/'+id+'/process',{});
       }
-      card.classList.add(a==='approve'||a==='convert'?'out-r':'out-l');
-      toast({approve:'✓ approved',reject:'dismissed',convert:'✓ task created',process:'marked reviewed'}[a]);
+      const filed=a==='approve'&&b.dataset.done!=='DISCARD';
+      card.classList.add(filed||a==='convert'?'out-r':'out-l');
+      toast(a==='approve'?(filed?'✓ filed as '+b.dataset.done.toLowerCase():'🗑 discarded'):{reject:'rejected — the capture stays in the inbox',discard:'🗑 discarded (marked processed)',convert:'✓ task created',process:'marked reviewed'}[a]);
       invalidate('counts','tasks:');setTimeout(()=>{emit('inbox');emit('tasks');loadCounts().catch(()=>{});},450);
     }catch(err){toast(err.message,'err');card.querySelectorAll('button').forEach(x=>x.disabled=false);}
   });
@@ -105,7 +118,7 @@ function buildInbox(body){
 
 /* ================= tasks ================= */
 function buildTasks(body){
-  const root=h(`<div class="scroll pad"><div class="filters"></div><input class="tq" placeholder="search tasks…" aria-label="Search tasks"><div class="rows">${loadingHTML}</div><p class="faint" style="font-size:11px;margin-top:12px">tick to complete · untick to reopen · click a title to open · editing lives in the classic view</p></div>`);
+  const root=h(`<div class="scroll pad"><div class="filters"></div><input class="tq" placeholder="search tasks…" aria-label="Search tasks"><div class="rows">${loadingHTML}</div><p class="faint" style="font-size:11px;margin-top:12px">tick to complete · untick to reopen · click a title to open · ✎ to edit</p></div>`);
   body.appendChild(root);wireTasks(root);
   let filt='open',q='',qt=0;const fl=$('.filters',root),rows=$('.rows',root),qi=$('.tq',root);
   const drawF=n=>{fl.innerHTML=TASK_VIEWS.map(f=>`<button class="btn${f===filt?' on':''}" data-f="${f}">${f}${f===filt&&n!=null?` <span class="faint">${n}</span>`:''}</button>`).join('');};
@@ -115,7 +128,7 @@ function buildTasks(body){
       const base=filt==='done'?'status=done':'view='+filt;
       const list=track(await loadTasks(base+(q?'&q='+encodeURIComponent(q):'')));
       drawF(list.length);
-      rows.innerHTML=list.slice(0,300).map(t=>taskRow(t,{tags:true})).join('')||'<div class="empty">nothing here</div>';
+      rows.innerHTML=list.slice(0,300).map(t=>taskRow(t,{tags:true,edit:true})).join('')||'<div class="empty">nothing here</div>';
     }catch(e){rows.innerHTML=errHTML(e);}
   };
   fl.addEventListener('click',e=>{const f=e.target.closest('[data-f]');if(f){filt=f.dataset.f;draw();}});
@@ -166,7 +179,7 @@ async function itemDoc(id){
     bodyHTML=`<div class="meta"><span class="st ${stCls(e.status)}">${esc(String(e.status).toLowerCase())}</span>${e.due_at?`<span class="due">due ${esc(fmtDue(e.due_at))}</span>`:''}${e.recurrence_rule?'<span class="faint">↻ recurring</span>':''}${e.waiting_for?`<span class="faint">waiting for ${esc(e.waiting_for)}</span>`:''}</div>
       <h1>${esc(e.label)}</h1>${e.description?md(e.description):''}
       <div class="meta">${e.project_id?`<button class="btn" data-open="proj:${esc(e.project_id)}">project: ${esc(e.project||'')}</button>`:''}${e.area?`<span class="chip">${esc(e.area)}</span>`:''}${e.completed_at?`<span class="faint">completed ${esc(fmtWhen(e.completed_at))}</span>`:''}</div>
-      <div class="meta">${!done?`<button class="btn pri" data-done="${esc(uuid)}">✓ mark done</button>`:e.status==='DONE'&&!e.recurrence_rule?`<button class="btn" data-reopen="${esc(uuid)}">reopen</button>`:''}</div>`;
+      <div class="meta">${!done?`<button class="btn pri" data-done="${esc(uuid)}">✓ mark done</button><button class="btn" data-edit="${esc(uuid)}">✎ edit</button>`:e.status==='DONE'&&!e.recurrence_rule?`<button class="btn" data-reopen="${esc(uuid)}">reopen</button>`:''}</div>`;
     if(e.project_id)remember('proj:'+e.project_id,'project',e.project);
   }else if(e.type==='PROJECT'){
     bodyHTML=`<div class="meta"><span class="chip">${esc(String(e.status||'').toLowerCase())}</span><span class="faint">${e.open_tasks} open tasks${e.target_date?' · target '+esc(e.target_date):''}</span></div><h1>${esc(e.label)}</h1>
@@ -194,11 +207,20 @@ function wireItem(root){
   });
 }
 function buildItem(body,w,id){
-  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);wireItem(root);
-  const draw=async()=>{try{const d=await itemDoc(id);root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}};
-  root.addEventListener('click',e=>{if(e.target.closest('[data-act="retry"]'))draw();});
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
+  let editing=false,cur=null;
+  const draw=async()=>{if(editing)return;cur=(async()=>{try{const d=await itemDoc(id);if(editing)return;root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}})();return cur;};
+  const edit=async()=>{if(!id.startsWith('task:')||editing)return;editing=true;
+    try{await taskEditor(root,id.slice(5),()=>{editing=false;draw();});}catch(e){editing=false;root.innerHTML=errHTML(e,true);}};
+  wireTasks(root);
+  root.addEventListener('click',e=>{
+    if(e.target.closest('[data-act="retry"]')){editing=false;draw();return;}
+    const ed=e.target.closest('[data-edit]');if(ed&&!ed.closest('.tedit')){e.stopPropagation();edit();return;}
+    const d=e.target.closest('[data-done]');if(d){d.disabled=true;setTaskDone(d.dataset.done,true);return;}
+    const r=e.target.closest('[data-reopen]');if(r){r.disabled=true;setTaskDone(r.dataset.reopen,false);}
+  },true);
   draw();const un=onBus(['tasks'],()=>{if(id.startsWith('task:')||id.startsWith('p:')||id.startsWith('proj:')){invalidate('ent:');draw();}});
-  return{destroy:un};
+  return{destroy:un,edit};
 }
 
 /* ================= notes ================= */
@@ -293,21 +315,25 @@ function buildJobs(body){
     const al=await get('/health/alerts').catch(()=>({alerts:[]}));
     const c=j.cron||{};let html=`<div class="faint" style="font-size:11.5px">updated ${esc(fmtWhen(j.generated_at))} · refreshes every 2 min · <span class="lnk" data-act="retry">refresh now</span></div>`;
     if(c.available){
-      const js=c.jobs.slice().sort((a,b)=>String(b.last_start||'').localeCompare(String(a.last_start||'')));
-      html+=`<h3 class="sec">scheduled jobs · ${js.length}</h3><table><thead><tr><th>job</th><th>state</th><th>last run</th><th>24h</th><th>every</th></tr></thead><tbody>${js.map(x=>{
-        const st=x.runs===0?['idle','never run']:x.last_rc!==0?['bad','failed rc='+x.last_rc]:x.stale?['warn','late']:['','ok'];
+      const sc=j.schedule||{},SC=new Map((sc.jobs||[]).map(s=>[s.name,s]));
+      const js=c.jobs.slice();(sc.jobs||[]).forEach(s=>{if(!js.some(x=>x.name===s.name))js.push({name:s.name,runs:0,runs_24h:0,failed_24h:0,recent:[]});});
+      js.sort((a,b)=>String(b.last_start||'').localeCompare(String(a.last_start||''))||a.name.localeCompare(b.name));
+      const schedTxt=x=>{const s=SC.get(x.name);if(!sc.available)return['—','schedule not available: '+(sc.reason||'crontab not mounted')];if(!s)return['<span class="faint">not in this server’s crontab</span>',''];return[esc(s.entries.map(e=>e.describe).join(' + ')),s.entries.map(e=>e.expr).join(' | ')+' ('+(sc.timezone||'')+')'];};
+      html+=`<h3 class="sec">scheduled jobs · ${js.length}</h3><table><thead><tr><th>job</th><th>state</th><th>last run</th><th>24h</th><th>schedule (CT)</th><th>next run</th></tr></thead><tbody>${js.map(x=>{
+        const s=SC.get(x.name),[sd,st2]=schedTxt(x);
+        const st=x.runs===0?['idle','no run records']:x.last_rc!==0?['bad','failed rc='+x.last_rc]:x.stale?['warn','late']:['','ok'];
         const iv=x.typical_interval_s?(x.typical_interval_s>=3600?Math.round(x.typical_interval_s/3600)+'h':Math.round(x.typical_interval_s/60)+'m'):'—';
-        return `<tr title="${esc((x.recent||[]).map(r=>r.start+' rc='+r.rc).join('\n'))}"><td class="jname">${esc(x.name)}</td><td><span class="jst"><span class="dot ${st[0]}"></span>${st[1]}</span></td><td class="muted">${esc(x.last_start?fmtWhen(x.last_start)+' ('+ago(x.last_start)+')':'—')}</td><td class="muted">${x.runs_24h}${x.failed_24h?` <span class="err">· ${x.failed_24h} failed</span>`:''}</td><td class="muted">${iv}</td></tr>`;}).join('')}</tbody></table>
-        <p class="faint" style="font-size:11px">from the cron run records (start time + exit code only; job output is not shown)</p>`;
+        return `<tr title="${esc((x.recent||[]).map(r=>r.start+' rc='+r.rc).join('\n'))}"><td class="jname">${esc(x.name)}</td><td><span class="jst"><span class="dot ${st[0]}"></span>${st[1]}</span></td><td class="muted">${esc(x.last_start?fmtWhen(x.last_start)+' ('+ago(x.last_start)+')':'—')}</td><td class="muted">${x.runs_24h}${x.failed_24h?` <span class="err">· ${x.failed_24h} failed</span>`:''}</td><td class="muted" title="${esc(st2+(x.typical_interval_s?' · observed every '+iv:''))}">${sd}</td><td class="muted">${s&&s.next_run?esc(fmtWhen(s.next_run))+' <span class="faint">(in '+esc(untilTxt(s.next_run))+')</span>':'—'}</td></tr>`;}).join('')}</tbody></table>
+        <p class="faint" style="font-size:11px">status from the cron run records (start time + exit code only; job output is not shown) · schedule read from the server crontab (read-only)</p>`;
     }else html+=`<h3 class="sec">scheduled jobs</h3><div class="faint">not available yet: ${esc(c.reason||'cron run records are not mounted')}</div>`;
     const aj=j.agent_jobs||[];
-    html+=`<h3 class="sec">agent jobs</h3>${aj.length?`<table><tbody>${aj.map(a=>`<tr><td class="jname">${esc(a.job_type||a.kind||'job')}</td><td>${esc(String(a.status||'').toLowerCase())}</td><td class="muted">${esc(fmtWhen(a.created_at))}</td><td class="muted">${esc(trunc(a.title||a.summary||'',60))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none recorded</div>'}`;
+    html+=`<h3 class="sec">agent jobs</h3>${aj.length?`<table><tbody>${aj.map(a=>`<tr><td class="jname">${esc(a.kind||'job')}</td><td>${esc(String(a.status||'').toLowerCase())}${a.attempts>1?' <span class="faint">×'+a.attempts+'</span>':''}</td><td class="muted">${esc(fmtWhen(a.finished_at||a.started_at||a.created_at))}</td><td class="muted" title="${esc(a.error||a.task||'')}">${a.error?'<span class="err">'+esc(trunc(a.error,50))+'</span>':esc(trunc(a.result_title||a.task||'',60))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none recorded</div>'}`;
     const llm=j.llm||[];
     html+=`<h3 class="sec">model calls (7 days)</h3>${llm.length?`<table><thead><tr><th>purpose</th><th>24h</th><th>7d</th><th>failed</th><th>last</th></tr></thead><tbody>${llm.map(l=>`<tr><td class="jname">${esc(l.purpose)}</td><td>${l.n_24h}</td><td>${l.n_7d}</td><td>${l.failed_7d?`<span class="err">${l.failed_7d}</span>`:0}</td><td class="muted">${esc(ago(l.last_at))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none</div>'}`;
     const nd=j.nudges||[];
     if(nd.length)html+=`<h3 class="sec">nudges (7 days)</h3><table><tbody>${nd.map(n=>`<tr><td class="jname">${esc(n.feature)}</td><td>${n.n_7d??n.n??''}</td><td class="muted">${esc(ago(n.last_at))}</td></tr>`).join('')}</tbody></table>`;
     const gr=j.grooming_runs||[];
-    if(gr.length)html+=`<h3 class="sec">grooming runs</h3><table><tbody>${gr.map(g=>`<tr><td class="muted">${esc(fmtWhen(g.started_at))}</td><td>${esc(Object.entries(g.counts||{}).map(([k,v])=>v+' '+k.toLowerCase()).join(', ')||String(g.total||''))}</td><td class="muted">${g.pending??''} pending</td></tr>`).join('')}</tbody></table>`;
+    if(gr.length)html+=`<h3 class="sec">grooming runs</h3><table><tbody>${gr.map(g=>`<tr><td class="muted">${esc(fmtWhen(g.started_at))}</td><td>${g.suggestions??0} suggestions</td><td class="muted">${g.pending??0} pending</td></tr>`).join('')}</tbody></table>`;
     const A=al.alerts||[];
     html+=`<h3 class="sec">system alerts</h3>${A.length?`<div class="rows">${A.slice(0,10).map(a=>`<div class="row"><span class="tt">${a.urgent?'<span class="err">●</span> ':''}${esc(trunc(a.title,90))}</span><span class="st ${a.status==='RESOLVED'?'done':'blocked'}">${esc(String(a.status||'').toLowerCase())}</span><span class="due">${esc(fmtWhen(a.created_at))}</span></div>`).join('')}</div>`:'<div class="faint">no alerts</div>'}`;
     root.innerHTML=html;
@@ -326,7 +352,8 @@ function checkMobile(){
 }
 window.addEventListener('resize',checkMobile);
 (async()=>{
-  try{await get('/today');}catch(e){if(authLost){location.replace('/login');return;}}
+  try{localStorage.setItem('metis.view.last','desktop');}catch(e){}
+  try{await get('/today');}catch(e){if(authLost){location.replace('/login?next=/desktop');return;}}
   checkMobile();drawWall();tickClock();updateJobInd();
   await loadTags().catch(()=>{});
   loadLayout();renderTaskbar();

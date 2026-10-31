@@ -1,7 +1,8 @@
 const _mc=document.createElement('canvas').getContext('2d'),_twc=new Map();
 function textW(s,size,weight){const k=size+'|'+weight+'|'+s;if(_twc.has(k))return _twc.get(k);_mc.font=`${weight} ${size}px ${getComputedStyle(document.body).getPropertyValue('--ui')||'sans-serif'}`;const w=_mc.measureText(s).width;_twc.set(k,w);return w;}
 /* ================= mind map (lazy expansion over real tags / entities / links) ================= */
-let MMSEQ=0;const MM_CAP=150;
+let MMSEQ=0;const MM_CAP=150,MM_PER_ROOT=6,MM_PER=5,MM_LABEL=28;
+const isGrp=id=>String(id).startsWith('more:grp|');
 const NB=new Map(); // node id -> {ids:[...], total, truncated} (shared cache across mind maps)
 async function loadNb(id){
   if(NB.has(id))return NB.get(id);
@@ -44,8 +45,9 @@ function buildMindMap(body,w,arg){
     const st=now=>{const t=Math.min(1,(now-t0)/D),e=1-Math.pow(1-t,3);view.x=from.x+(to.x-from.x)*e;view.y=from.y+(to.y-from.y)*e;view.k=from.k+(to.k-from.k)*e;applyView();if(t<1)vraf=requestAnimationFrame(st);};
     vraf=requestAnimationFrame(st);
   }
-  const neighbors=id=>{const r=NB.get(id);if(!r)return[];const l=r.ids.slice();if(r.truncated)l.push('more:'+id);return l;};
-  const hasMore=id=>id.startsWith('more:')?false:!NB.has(id)||neighbors(id).some(n=>!nodes.has(n));
+  const GRP=new Map(); // 'more:grp|<parent>|<type>' -> hidden ids of that type (dense branches)
+  const neighbors=id=>{if(isGrp(id))return GRP.get(id)||[];const r=NB.get(id);if(!r)return[];const l=r.ids.slice();if(r.truncated)l.push('more:'+id);return l;};
+  const hasMore=id=>isGrp(id)?(GRP.get(id)||[]).some(n=>!nodes.has(n)):id.startsWith('more:')?false:!NB.has(id)||neighbors(id).some(n=>!nodes.has(n));
   let loading=null,capWarned=false;
   async function ensure(id){
     if(NB.has(id)||id.startsWith('more:'))return true;
@@ -54,7 +56,7 @@ function buildMindMap(body,w,arg){
     catch(e){toast('mind map: '+e.message,'err');NB.set(id,{ids:[],total:0});return false;}
     finally{loading=null;}
   }
-  const label=id=>{let l=nodeInfo(id).label;return l.length>30?l.slice(0,29)+'…':l;};
+  const label=id=>{let l=String(nodeInfo(id).label||'');return l.length>MM_LABEL?l.slice(0,MM_LABEL-1).trimEnd()+'…':l;};
   function dims(id,depth){const l=label(id);return depth===0?{w:Math.round(textW(l,15,650)+44),h:44}:{w:Math.round(textW(l,12.5,500)+40),h:28};}
   function mk(id,p,a,tx,ty){const d=dims(id,p.depth+1);nodes.set(id,{id,x:p.x,y:p.y,tx,ty,parent:p.id,depth:p.depth+1,angle:a,expanded:false,w:d.w,h:d.h,fresh:true});}
   // push overlapping pills apart (axis of least penetration); center stays put, fresh nodes move more
@@ -81,6 +83,15 @@ function buildMindMap(body,w,arg){
     if(kids.length>room){kids=kids.slice(0,Math.max(0,room));if(!capWarned){capWarned=true;toast(`mind map is capped at ${MM_CAP} nodes — collapse a branch or recenter`);}}
     if(!kids.length){p.expanded=true;return 0;}
     kids.sort((a,b)=>(a.startsWith('more:')-b.startsWith('more:'))||TYPE_ORDER.indexOf(nodeInfo(a).type)-TYPE_ORDER.indexOf(nodeInfo(b).type)||nodeInfo(a).label.localeCompare(nodeInfo(b).label));
+    if(!isGrp(pid)){ // dense branch: show the first few of each type, fold the rest into a "+N more <type>" node
+      const per=p.depth===0?MM_PER_ROOT:MM_PER,byType=new Map(),out=[];
+      kids.forEach(k=>{if(k.startsWith('more:')){out.push(k);return;}const t=nodeInfo(k).type;if(!byType.has(t))byType.set(t,[]);byType.get(t).push(k);});
+      const grouped=[];
+      byType.forEach((list,t)=>{if(list.length<=per+1){grouped.push(...list);return;}
+        const gid='more:grp|'+pid+'|'+t;GRP.set(gid,list.slice(per));
+        remember(gid,'more',`+${list.length-per} more ${TYPE_PLURAL[t]||t}`,{grpType:t});grouped.push(...list.slice(0,per),gid);});
+      kids=grouped.concat(out);
+    }
     if(p.depth===0){
       const types=[...new Set(kids.map(k=>nodeInfo(k).type))];
       const slots=kids.length+types.length*.6,step=Math.PI*2/slots,R=clamp(kids.length*17,180,300);
@@ -121,7 +132,8 @@ function buildMindMap(body,w,arg){
     order.forEach(n=>{
       const inf=nodeInfo(n.id),col=TYPE_COLOR[inf.type],W=n.w,H=n.h,x0=-W/2,y0=-H/2,rx=H/2;
       const more=!n.expanded&&hasMore(n.id),c0=n.depth===0;
-      ns+=`<g class="node${c0?' center':''}${loading===n.id?' loading':''}${inf.type==='more'?' morenode':''}${sel===n.id?' sel':''}" data-id="${esc(n.id)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})" style="opacity:${(n.op==null?1:n.op).toFixed(2)}"><g class="pill">`
+      const full=String(inf.label||''),tip=full.length>MM_LABEL||isGrp(n.id)?`<title>${esc(isGrp(n.id)?full+' — click to show them':full)}</title>`:'';
+      ns+=`<g class="node${c0?' center':''}${loading===n.id?' loading':''}${inf.type==='more'?' morenode':''}${isGrp(n.id)?' grpnode':''}${sel===n.id?' sel':''}" data-id="${esc(n.id)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})" style="opacity:${(n.op==null?1:n.op).toFixed(2)}">${tip}<g class="pill">`
         +(c0?`<rect class="halo" x="${x0-9}" y="${y0-9}" width="${W+18}" height="${H+18}" rx="${rx+9}" fill="${col}" fill-opacity=".08" stroke="${col}" stroke-opacity=".22"/>`:'')
 
         +`<rect x="${x0}" y="${y0}" width="${W}" height="${H}" rx="${rx}" fill="var(--win-solid)"/>`
@@ -135,6 +147,7 @@ function buildMindMap(body,w,arg){
   }
   async function recenter(id,push=true){
     if(!nodeInfo(id))return;
+    if(isGrp(id)){toggle(id);return;}
     if(id.startsWith('more:')){openWin('item',id.slice(5));return;}
     if(center&&push&&center!==id)hist.push(center);
     center=id;sel=id;w.arg=id;save();
@@ -158,6 +171,7 @@ function buildMindMap(body,w,arg){
   function updSel(){const inf=sel&&nodeInfo(sel);selInfo.innerHTML=inf?`<br><span style="color:${TYPE_COLOR[inf.type]}">●</span> ${esc(inf.label)}${NB.has(sel)?' · '+NB.get(sel).total+' links':''}`:'';}
   async function toggle(id){
     const n=nodes.get(id);if(!n)return;sel=id;updSel();
+    if(isGrp(id)){if(n.expanded&&[...nodes.values()].some(c=>c.parent===id)){collapse(id);return;}const c=expand(id);if(!c)render();else animate();return;}
     if(id.startsWith('more:')){openWin('item',id.slice(5));return;}
     if(n.expanded&&[...nodes.values()].some(c=>c.parent===id)){collapse(id);return;}
     await ensure(id);if(!nodes.has(id))return;updSel();
@@ -189,6 +203,7 @@ function buildMindMap(body,w,arg){
   svg.addEventListener('contextmenu',e=>{
     const g=e.target.closest('.node');if(!g)return;e.preventDefault();
     const id=g.dataset.id,n=nodes.get(id);sel=id;updSel();render();
+    if(isGrp(id)){toggle(id);return;}
     if(id.startsWith('more:')){openWin('item',id.slice(5));return;}
     showCtx(e.clientX,e.clientY,nodeInfo(id).label,[['↗  Open in window',()=>openWin('item',id)],['◎  Recenter here',()=>recenter(id)],[n&&n.expanded?'−  Collapse':'+  Expand',()=>toggle(id)],['›_ Search in terminal',()=>{const t=openWin('terminal');t.api.run&&t.api.run('search '+(id.startsWith('tag:')?id.slice(4):nodeInfo(id).label.split(' ')[0]));}]]);
   });
@@ -201,7 +216,7 @@ function buildMindMap(body,w,arg){
   root.querySelector('.bar').addEventListener('click',e=>{
     const a=e.target.closest('[data-a]');if(!a)return;const k=a.dataset.a;
     if(k==='go')go();else if(k==='fit'){userMoved=false;fit(1.6,true);}else if(k==='zin')zoomAt(1.25,null,null,true);else if(k==='zout')zoomAt(.8,null,null,true);
-    else if(k==='open'&&sel)openWin('item',sel.startsWith('more:')?sel.slice(5):sel);else if(k==='back'&&hist.length)recenter(hist.pop(),false);
+    else if(k==='open'&&sel&&!isGrp(sel))openWin('item',sel.startsWith('more:')?sel.slice(5):sel);else if(k==='back'&&hist.length)recenter(hist.pop(),false);
   });
   requestAnimationFrame(async()=>{
     let id=arg&&validNode(arg)?arg:null;
@@ -217,6 +232,7 @@ function buildMindMap(body,w,arg){
     _state:()=>({center,sel,count:nodes.size,view:{...view},ids:[...nodes.keys()]}),
     _overlaps:()=>{const L=[...nodes.values()];let c=0;for(let i=0;i<L.length;i++)for(let j=i+1;j<L.length;j++){const a=L[i],b=L[j];if(Math.abs(a.tx-b.tx)<(a.w+b.w)/2&&Math.abs(a.ty-b.ty)<(a.h+b.h)/2)c++;}return c;},
     _click:id=>toggle(id),
+    _groups:()=>[...nodes.keys()].filter(isGrp),
     _loaded:id=>NB.has(id),
   };
 }

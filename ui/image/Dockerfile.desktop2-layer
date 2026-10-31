@@ -1,0 +1,4 @@
+# Metis desktop view phase 2 — 2026-10-31. Login return (?next), weather, task editing, inbox discard,
+# crontab schedules in Jobs, mind-map grouping, terminal new task/note. On top of desktop-20261031.
+FROM metis-ui-test:desktop-20261031
+COPY src/ /app/src/personal_assistant_api/
