@@ -1,0 +1,2 @@
+FROM personal-assistant-design-python:pre-mcp-http-20261030
+COPY src/ /app/src/personal_assistant_api/

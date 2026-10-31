@@ -907,9 +907,15 @@ def declared_tool_names() -> set[str]:
     return set(_TOOL_NAMES)
 
 
+# Optional per-request actor id hook. mcp_http sets it so bearer-token clients (e.g. Claude Code)
+# are audited under their own id; stdio leaves it None and uses HERMES_MCP_ACTOR_ID as before.
+actor_id_resolver: Callable[[], str | None] | None = None
+
+
 def hermes_mcp_actor() -> AuditActor:
     """Return the server-configured identity required for every MCP mutation audit event."""
-    return AuditActor("HERMES", os.environ.get("HERMES_MCP_ACTOR_ID", "assistant-mcp"))
+    resolved = actor_id_resolver() if actor_id_resolver is not None else None
+    return AuditActor("HERMES", resolved or os.environ.get("HERMES_MCP_ACTOR_ID", "assistant-mcp"))
 
 
 @contextmanager

@@ -35,3 +35,66 @@ secrets. It was exported from `/home/box/metis` on the server plus the box-side 
   Tag grooming runs at 04:30 and 21:30. AI (Claude/Codex) jobs run on the box per `deploy/crontab.noodle.txt`.
 - **Access**: Tailscale only (tailnet IP + `tailscale serve` for `/capture` :8443, portal :9121, Beszel :9122); nothing is publicly exposed.
 - **Secrets**: provided at runtime via `.env.production`, `metis-ui-test.env` and files under `~/metis-secrets` / `~/metis/secrets` on the server — never committed. Copy the `*.example` files and fill values.
+
+## MCP over HTTP (Claude Code / Claude Desktop on the tailnet)
+
+The same `assistant.*` tool registry as the stdio MCP server (`personal_assistant_api.mcp_server`,
+52 tools, full read/write) is also served over MCP **Streamable HTTP** by the `mcp-http` compose
+service (`personal_assistant_api.mcp_http`, see `app/infra/docker/compose.production.yaml`).
+The stdio `mcp` profile service (used by `metis_mcp_call.py` / Hermes) is unchanged.
+
+- Endpoint: `https://metis.tail8bf3d1.ts.net:8790/mcp` (tailnet only). Container port 8000 is published on
+  `127.0.0.1:18790` only; `tailscale serve --bg --https=8790 http://127.0.0.1:18790` publishes it to the
+  tailnet (serve config persists in tailscaled state). Never bound to the public interface.
+- Stateless Streamable HTTP, JSON responses, DNS-rebinding protection (allowed hosts via `METIS_MCP_ALLOWED_HOSTS`).
+- Auth: every request needs `Authorization: Bearer <token>` (401 otherwise; `/healthz` is open).
+  Named tokens are stored **only as SHA-256 hashes** in `/home/box/metis/secrets/mcp-http/tokens.json`
+  (mode 600, outside the repo, mounted read-only; re-read on change, no restart needed).
+  The plaintext for client `claude-code` lives only in `/home/box/metis/secrets/mcp-claude-code.token` (600).
+- Attribution: writes are audited as `actor_type=HERMES, actor_id=<token actor id>` (e.g. `claude-code`)
+  via the `mcp_server.actor_id_resolver` hook; stdio keeps using `HERMES_MCP_ACTOR_ID`.
+- Restart: `restart: unless-stopped`, and `start-all.sh` includes `mcp-http` in `prod.sh up -d`.
+
+Token management (on metis):
+
+```sh
+IMG=personal-assistant-design-python:latest
+# add a client (plaintext written only to --out, mode 600; nothing secret printed)
+docker run --rm --entrypoint "" -v /home/box/metis/secrets:/s $IMG uv run --no-sync python -m personal_assistant_api.mcp_http \
+  token --file /s/mcp-http/tokens.json add <name> --actor-id <name> --out /s/mcp-<name>.token
+chown box:box /home/box/metis/secrets/mcp-http/tokens.json /home/box/metis/secrets/mcp-<name>.token
+# list / revoke (takes effect on the next request)
+docker run --rm --entrypoint "" -v /home/box/metis/secrets:/s $IMG uv run --no-sync python -m personal_assistant_api.mcp_http token --file /s/mcp-http/tokens.json list
+docker run --rm --entrypoint "" -v /home/box/metis/secrets:/s $IMG uv run --no-sync python -m personal_assistant_api.mcp_http token --file /s/mcp-http/tokens.json revoke <name>
+```
+
+Claude Code (on a tailnet machine):
+
+```sh
+export METIS_MCP_TOKEN="$(ssh metis cat /home/box/metis/secrets/mcp-claude-code.token)"
+claude mcp add --transport http --scope user metis https://metis.tail8bf3d1.ts.net:8790/mcp \
+  --header "Authorization: Bearer $METIS_MCP_TOKEN"
+claude mcp list   # expect: metis ... ✓ Connected
+```
+
+Claude Desktop (`claude_desktop_config.json`; Desktop's JSON config only launches stdio servers, so
+use the `mcp-remote` bridge, which needs Node.js; or add it as a custom connector where your plan allows headers):
+
+```json
+{
+  "mcpServers": {
+    "metis": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://metis.tail8bf3d1.ts.net:8790/mcp",
+               "--header", "Authorization:${METIS_AUTH_HEADER}"],
+      "env": { "METIS_AUTH_HEADER": "Bearer <paste token from: ssh metis cat /home/box/metis/secrets/mcp-claude-code.token>" }
+    }
+  }
+}
+```
+
+Rollback: `prod.sh rm -sf mcp-http`; `sudo tailscale serve --https=8790 off`; restore the
+`*.pre-mcp-http-20261030` copies of `start-all.sh`, `infra/docker/compose.production.yaml`, `mcp_server.py`
+and delete `mcp_http.py`; `docker tag personal-assistant-design-python:pre-mcp-http-20261030 personal-assistant-design-python:latest`
+(then `prod.sh up -d api worker embedder capture-worker` if they were recreated on the new image);
+revoke tokens / `rm -r /home/box/metis/secrets/mcp-http /home/box/metis/secrets/mcp-claude-code.token`.

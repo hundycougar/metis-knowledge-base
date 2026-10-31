@@ -70,6 +70,45 @@ services:
     ports: !reset []
 
 
+  mcp-http:
+    # The stdio `mcp` tool registry over MCP Streamable HTTP for Claude Code / Claude Desktop on the
+    # tailnet. Loopback only; `tailscale serve --https=8790` publishes it as
+    # https://metis.tail8bf3d1.ts.net:8790/mcp. Every request needs a named bearer token
+    # (hashes in ${METIS_MCP_TOKENS_HOST_DIR}/tokens.json, see personal_assistant_api/mcp_http.py);
+    # writes are audited under the token's actor id (fallback HERMES_MCP_ACTOR_ID=mcp-http).
+    image: personal-assistant-design-python:latest
+    pull_policy: never
+    command: ["uv", "run", "--no-sync", "python", "-m", "personal_assistant_api.mcp_http"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assistant}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-assistant}
+      HERMES_MCP_ACTOR_ID: mcp-http
+      METIS_MCP_TOKENS_FILE: /run/metis-mcp/tokens.json
+      METIS_MCP_ALLOWED_HOSTS: ${METIS_MCP_ALLOWED_HOSTS:-metis.tail8bf3d1.ts.net,metis.tail8bf3d1.ts.net:*,127.0.0.1:*,localhost:*}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_AUTH: ${NEO4J_AUTH:?Set NEO4J_AUTH in .env}
+      OWNER_TIMEZONE: ${OWNER_TIMEZONE:-America/Chicago}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EMAIL_READ_ACCOUNTS: personal=/run/metis-secrets/gmail-capture-token.json,dolence=/run/hermes-google-token.json
+      DAILY_V2_FROM: ${DAILY_V2_FROM:-}
+      METIS_PDF_EXPORT_DIR: /run/metis-exports
+      METIS_PDF_EXPORT_HOST_DIR: ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}
+      METIS_PLUGIN_IMAGE_DIR: /run/metis-plugin-images
+    volumes:
+      - ${METIS_MCP_TOKENS_HOST_DIR:-/home/box/metis/secrets/mcp-http}:/run/metis-mcp:ro
+      - ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}:/run/metis-exports
+      - ${METIS_PLUGIN_IMAGE_HOST_DIR:-/home/ubuntu/.hermes/plugins/personal-assistant/dashboard/images}:/run/metis-plugin-images:ro
+      - ${METIS_SECRETS_HOST_DIR:-/home/ubuntu/metis-secrets}:/run/metis-secrets:ro
+      - ${HERMES_GOOGLE_TOKEN_FILE:-/home/ubuntu/.hermes/google_token.json}:/run/hermes-google-token.json:ro
+    ports:
+      - "127.0.0.1:18790:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [internal]
+
+
   beszel:
     # Machine monitoring hub (graphs, thresholds, alerts). Tailnet only: `tailscale serve`
     # publishes 127.0.0.1:8090 at :9122. Alerts go to api:8000/capture/alert (ALERT_TOKEN).
