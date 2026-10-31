@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>Hermes & Metis Assistant</title>
+
+  <!-- PWA & Mobile Web App Manifest -->
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#090a0f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+
+  <!-- Styles -->
+  <link rel="stylesheet" href="/static/vendor/xterm.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+
+  <!-- Vendor Scripts (Self-hosted for instant offline loading) -->
+  <script src="/static/vendor/marked.min.js"></script>
+  <script src="/static/vendor/xterm.js"></script>
+  <script src="/static/vendor/addon-fit.js"></script>
+</head>
+<body>
+  <div id="app">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <div class="brand-title">Hermes</div>
+          <div class="brand-sub">Metis Assistant</div>
+        </div>
+      </div>
+      <div class="header-stats">
+        <button id="btn-pwa-install" class="btn-install hidden" aria-label="Install App">
+          📲 Install App
+        </button>
+        <div class="stat-pill">
+          <span class="stat-dot pulse"></span>
+          <span id="stat-status">Online</span>
+        </div>
+        <button id="btn-refresh" class="btn-icon" aria-label="Refresh">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M3 22v-6h6"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content Views -->
+    <main class="app-content">
+
+      <!-- 1. CHAT VIEW (Touch Chat + TUI Toggle) -->
+      <section id="view-chat" class="view active">
+        <div class="chat-mode-bar">
+          <div class="segmented-control">
+            <button id="mode-touch-chat" class="segment-btn active">💬 Mobile Chat</button>
+            <button id="mode-tui-chat" class="segment-btn">💻 Hermes TUI</button>
+          </div>
+        </div>
+
+        <!-- Touch Chat Pane -->
+        <div id="touch-chat-pane" class="chat-subpane active">
+          <div class="chat-session-bar">
+            <div class="chat-session-info">
+              <span class="session-indicator">●</span>
+              <span id="current-session-title" class="session-title truncate">New Chat</span>
+            </div>
+            <div class="chat-session-actions">
+              <button id="btn-new-chat" class="btn-session-action" title="New Session">＋ New</button>
+              <button id="btn-goto-sessions" class="btn-session-action" title="All Sessions">📂 History</button>
+            </div>
+          </div>
+
+          <!-- Messages Stream -->
+          <div id="chat-messages" class="chat-messages">
+            <div class="chat-welcome">
+              <div class="welcome-icon">⚡</div>
+              <h3>Hermes Assistant</h3>
+              <p>Ask anything, plan tasks, search notes, or run tools across your systems.</p>
+              <div class="welcome-prompts">
+                <button class="quick-chip" data-prompt="What tasks are on my agenda for today?">📅 Today's Agenda</button>
+                <button class="quick-chip" data-prompt="Give me a quick review of open projects">📁 Project Status</button>
+                <button class="quick-chip" data-prompt="Search knowledge for recent notes">🧠 Search Knowledge</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Thinking / Progress bar -->
+          <div id="chat-progress" class="chat-progress hidden">
+            <div class="spinner-dot"></div>
+            <span id="chat-progress-text">Hermes is thinking...</span>
+          </div>
+
+          <!-- Composer -->
+          <div class="chat-composer-container">
+            <form id="chat-form" class="chat-form">
+              <textarea id="chat-input" class="chat-input" placeholder="Message Hermes..." rows="1" autofocus></textarea>
+              <button id="btn-chat-send" type="submit" class="btn-chat-send" aria-label="Send">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="2" x2="11" y2="13"></line>
+                  <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                </svg>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Hermes TUI Pane -->
+        <div id="tui-chat-pane" class="chat-subpane">
+          <div class="terminal-bar">
+            <span style="font-size: 0.8rem; color: var(--accent-gold); font-weight: 600;">Interactive Hermes TUI</span>
+            <button id="btn-reconnect-hermes-term" class="btn-terminal">🔄 Reconnect</button>
+          </div>
+          <div id="hermes-tui-screen" class="terminal-screen"></div>
+          <div class="term-keys-bar">
+            <button class="term-key" data-key="ESC">ESC</button>
+            <button class="term-key" data-key="CTRL_C">^C</button>
+            <button class="term-key" data-key="TAB">TAB</button>
+            <button class="term-key" data-key="UP">▲</button>
+            <button class="term-key" data-key="DOWN">▼</button>
+            <button class="term-key" data-key="LEFT">◀</button>
+            <button class="term-key" data-key="RIGHT">▶</button>
+            <button class="term-key" data-key="SLASH">/</button>
+            <button class="term-key" data-key="ENTER">↵</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Metis: the same UI and data as the desktop dashboard (served by this portal at /metis) -->
+      <section id="view-metis" class="view">
+        <iframe id="metis-frame" title="Metis" src="/metis" loading="lazy" style="border:0;width:100%;height:calc(100dvh - 7.5rem);display:block"></iframe>
+      </section>
+
+      <!-- 2. DAILY VIEW (James's Daily Planning, Priorities & Meetings) -->
+
+      <!-- 3. TASKS VIEW (Metis Tasks + Quick Capture) -->
+
+      <!-- 3. SESSIONS VIEW (Hermes Conversation History) -->
+      <section id="view-sessions" class="view">
+        <div class="section-header">
+          <h2 class="section-title">📜 Hermes Sessions</h2>
+          <button id="btn-new-session-top" class="btn-primary-sm">＋ New Session</button>
+        </div>
+        <input id="sessions-search" class="kb-search" type="search" placeholder="Search sessions by title or id..." autocomplete="off" />
+        <div id="sessions-list" class="task-list">
+          <div class="loading-state">Loading sessions...</div>
+        </div>
+      </section>
+
+      <!-- 4. FILES VIEW (Hermes Workspace & File Browser) -->
+      <section id="view-files" class="view">
+        <div class="section-header">
+          <h2 class="section-title">📁 Workspace Files</h2>
+        </div>
+        <!-- Bookmarks Bar -->
+        <div class="files-bookmarks">
+          <button class="bookmark-chip active" data-path="/home/ubuntu">🏠 Home</button>
+          <button class="bookmark-chip" data-path="/home/ubuntu/knowledge">🧠 Knowledge</button>
+          <button class="bookmark-chip" data-path="/home/ubuntu/personal-assistant-design">🤖 Metis</button>
+          <button class="bookmark-chip" data-path="/home/ubuntu/.hermes">⚡ Hermes</button>
+          <button class="bookmark-chip" data-path="/home/ubuntu/dev">💻 Dev</button>
+        </div>
+
+        <!-- Breadcrumb Path Bar -->
+        <div class="files-breadcrumb-bar">
+          <div id="files-breadcrumb" class="files-breadcrumb">/home/ubuntu</div>
+          <button id="btn-files-up" class="btn-files-up" title="Up one folder">⬆ Parent</button>
+        </div>
+
+        <!-- File List -->
+        <div id="files-list" class="files-list">
+          <div class="loading-state">Loading files...</div>
+        </div>
+      </section>
+
+      <!-- 5. KNOWLEDGE VIEW (Metis KB Reader) -->
+
+      <!-- 6. MORE / SYSTEM VIEW (Projects, Hosts, Shell Terminal) -->
+      <section id="view-more" class="view">
+        <div class="more-nav-tabs">
+          <button class="more-tab-btn active" data-more-tab="hosts">🖥️ Hosts</button>
+          <button class="more-tab-btn" data-more-tab="shell">💻 Shell</button>
+        </div>
+
+        <!-- Sub-pane: Projects -->
+
+        <!-- Sub-pane: Hosts -->
+        <div id="more-pane-hosts" class="more-subpane active">
+          <div class="section-header">
+            <h2 class="section-title">Tailscale Nodes</h2>
+            <span id="stat-hosts" class="tag-badge">Probing...</span>
+          </div>
+          <div id="host-grid" class="host-grid"></div>
+        </div>
+
+        <!-- Sub-pane: Shell Terminal -->
+        <div id="more-pane-shell" class="more-subpane">
+          <div class="terminal-bar">
+            <select id="host-select" class="host-select"></select>
+            <button id="btn-reconnect-term" class="btn-terminal">🔄 Reconnect</button>
+          </div>
+          <div id="terminal-screen" class="terminal-screen"></div>
+          <div class="term-keys-bar">
+            <button class="term-key" data-key="ESC">ESC</button>
+            <button class="term-key" data-key="CTRL_C">^C</button>
+            <button class="term-key" data-key="TAB">TAB</button>
+            <button class="term-key" data-key="UP">▲</button>
+            <button class="term-key" data-key="DOWN">▼</button>
+            <button class="term-key" data-key="LEFT">◀</button>
+            <button class="term-key" data-key="RIGHT">▶</button>
+            <button class="term-key" data-key="CLEAR">clear</button>
+            <button class="term-key" data-key="ENTER">↵</button>
+          </div>
+        </div>
+
+        <!-- Sub-pane: Inbox stream -->
+      </section>
+    </main>
+
+    <!-- Bottom Navigation Bar (5 Touch Tabs) -->
+    <nav class="app-nav">
+      <button class="nav-item active" data-tab="chat">
+        <span class="nav-icon">💬</span>
+        <span>Chat</span>
+      </button>
+      <button class="nav-item" data-tab="metis">
+        <span class="nav-icon">🧭</span>
+        <span>Metis</span>
+      </button>
+      <button class="nav-item" data-tab="sessions">
+        <span class="nav-icon">📜</span>
+        <span>Sessions</span>
+      </button>
+      <button class="nav-item" data-tab="files">
+        <span class="nav-icon">📁</span>
+        <span>Files</span>
+      </button>
+      <button class="nav-item" data-tab="more">
+        <span class="nav-icon">⚡</span>
+        <span>More</span>
+      </button>
+    </nav>
+
+    <!-- File Viewer / Editor Modal -->
+    <div id="file-modal" class="modal-overlay hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span id="file-modal-title" class="modal-title truncate">File Name</span>
+          <div class="modal-actions">
+            <button id="btn-file-toggle-edit" class="btn-session-action">Edit</button>
+            <button id="btn-file-save" class="btn-session-action hidden" style="background: var(--accent-green); color: #000;">Save</button>
+            <button id="btn-file-close" class="btn-icon">✕</button>
+          </div>
+        </div>
+        <div id="file-modal-view" class="file-modal-body">
+          <pre id="file-code-content" class="file-code-content"></pre>
+          <div id="file-markdown-content" class="kb-article markdown-body hidden"></div>
+          <textarea id="file-edit-content" class="file-edit-content hidden"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Session Detail Modal -->
+    <div id="session-modal" class="modal-overlay hidden">
+      <div class="modal-card">
+        <div class="modal-header">
+          <span id="session-modal-title" class="modal-title truncate">Session Messages</span>
+          <div class="modal-actions">
+            <button id="btn-session-resume" class="btn-session-action" style="background: var(--accent-gold); color: #000;">💬 Open in Chat</button>
+            <button id="btn-session-close" class="btn-icon">✕</button>
+          </div>
+        </div>
+        <div id="session-modal-messages" class="session-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast"></div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,184 @@
+/* Standalone shell for the Metis plugin. The plugin injects its own .metis-* rules.
+   These utilities replace the Tailwind classes it used to inherit from the Hermes
+   dashboard stylesheet, so the screens render without that package. */
+
+:root {
+  color-scheme: light;
+  --background: #f6f4ef;
+  --foreground: #1c1917;
+  --muted: #e7e3da;
+  --muted-foreground: #57534e;
+  --border: #d6d3d1;
+  --accent: #1d4ed8;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+html.dark {
+  color-scheme: dark;
+  --background: #141311;
+  --foreground: #f5f5f4;
+  --muted: #292524;
+  --muted-foreground: #a8a29e;
+  --border: #44403c;
+  --accent: #93c5fd;
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html, body { margin: 0; min-height: 100%; }
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  line-height: 1.45;
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+
+button { cursor: pointer; background: transparent; }
+
+button:disabled { opacity: 0.55; cursor: default; }
+
+a { color: inherit; }
+
+#root {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem 3rem;
+}
+
+.metis-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem 0.25rem;
+}
+
+.metis-topbar form { margin: 0; }
+.metis-topbar button {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.metis-sample {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.35rem 1rem 0;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.metis-login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+}
+
+.metis-login form {
+  width: min(24rem, 100%);
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+
+.metis-login h1 { margin: 0; font-size: 1.6rem; font-weight: 600; }
+
+.metis-login p { margin: 0; font-size: 0.875rem; color: var(--muted-foreground); }
+
+.metis-login label { display: grid; gap: 0.25rem; font-size: 0.75rem; font-weight: 500; }
+
+.metis-login input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: transparent;
+  padding: 0.45rem 0.5rem;
+  font-size: 0.95rem;
+}
+
+.metis-login button[type="submit"] {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--muted);
+  padding: 0.5rem 0.75rem;
+  font-weight: 500;
+}
+
+.metis-login .error { color: #dc2626; font-size: 0.875rem; }
+
+.block { display: block; }
+.flex { display: flex; }
+.grid { display: grid; }
+.inline { display: inline; }
+.flex-wrap { flex-wrap: wrap; }
+.flex-1 { flex: 1 1 0%; }
+.shrink-0 { flex-shrink: 0; }
+.items-center { align-items: center; }
+.items-start { align-items: flex-start; }
+.items-baseline { align-items: baseline; }
+.justify-between { justify-content: space-between; }
+.gap-1 { gap: 0.25rem; }
+.gap-2 { gap: 0.5rem; }
+.gap-3 { gap: 0.75rem; }
+.space-y-1 > * + * { margin-top: 0.25rem; }
+.space-y-2 > * + * { margin-top: 0.5rem; }
+.space-y-3 > * + * { margin-top: 0.75rem; }
+.space-y-4 > * + * { margin-top: 1rem; }
+.grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.w-full { width: 100%; }
+.min-w-0 { min-width: 0; }
+.text-xs { font-size: 0.75rem; line-height: 1.35; }
+.text-sm { font-size: 0.875rem; line-height: 1.4; }
+.text-lg { font-size: 1.125rem; line-height: 1.4; }
+.text-xl { font-size: 1.25rem; line-height: 1.35; }
+.text-2xl { font-size: 1.5rem; line-height: 1.25; }
+.font-medium { font-weight: 500; }
+.font-semibold { font-weight: 600; }
+.text-muted-foreground { color: var(--muted-foreground); }
+.text-red-500 { color: #dc2626; }
+.bg-muted { background: var(--muted); }
+.bg-transparent { background: transparent; }
+.rounded-md { border-radius: 0.375rem; }
+.rounded-lg { border-radius: 0.5rem; }
+.border { border: 1px solid var(--border); }
+.p-2 { padding: 0.5rem; }
+.p-3 { padding: 0.75rem; }
+.p-4 { padding: 1rem; }
+.px-2 { padding-left: 0.5rem; padding-right: 0.5rem; }
+.px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
+.py-0\.5 { padding-top: 0.125rem; padding-bottom: 0.125rem; }
+.py-1 { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
+.mb-1 { margin-bottom: 0.25rem; }
+.mb-2 { margin-bottom: 0.5rem; }
+.mb-3 { margin-bottom: 0.75rem; }
+.mt-1 { margin-top: 0.25rem; }
+.mr-2 { margin-right: 0.5rem; }
+.pt-2 { padding-top: 0.5rem; }
+.opacity-60 { opacity: 0.6; }
+.opacity-70 { opacity: 0.7; }
+.underline { text-decoration: underline; }
+.break-all { word-break: break-all; }
+.whitespace-pre-wrap { white-space: pre-wrap; }
+.cursor-pointer { cursor: pointer; }
+
+@media (min-width: 48rem) {
+  .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .md\:col-span-2 { grid-column: span 2 / span 2; }
+}
+
+@media (max-width: 40rem) {
+  #root, .metis-topbar, .metis-sample { padding-left: 0.75rem; padding-right: 0.75rem; }
+}

@@ -1,0 +1,11 @@
+{
+  email {$ACME_EMAIL}
+}
+
+{$ASSISTANT_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy web:5173
+  handle /api/* {
+    reverse_proxy api:8000
+  }
+}

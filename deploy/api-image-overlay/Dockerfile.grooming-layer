@@ -1,0 +1,3 @@
+FROM personal-assistant-design-python:pre-grooming-20261030
+COPY src/ /app/src/personal_assistant_api/
+COPY migrations/ /app/migrations/versions/

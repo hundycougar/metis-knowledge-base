@@ -1,0 +1,16 @@
+[Unit]
+Description=Hermes dashboard (personal-assistant plugin) on the tailnet IP 100.113.69.27:9119
+After=network-online.target tailscaled.service docker.service
+Wants=network-online.target
+[Service]
+User=box
+WorkingDirectory=/home/box/.hermes
+Environment=HOME=/home/box HERMES_HOME=/home/box/.hermes PATH=/home/box/.local/bin:/home/box/metis/hermes/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do ip -4 addr show tailscale0 | grep -q 100.113.69.27 && exit 0; sleep 2; done; exit 1'
+ExecStart=/home/box/metis/hermes/hermes-agent/venv/bin/hermes dashboard --host 100.113.69.27 --port 9119 --skip-build --no-open
+StandardOutput=append:/home/box/metis/logs/dashboard.log
+StandardError=append:/home/box/metis/logs/dashboard.log
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

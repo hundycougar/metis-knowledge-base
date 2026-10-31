@@ -1,0 +1,27 @@
+# Metis last-resort local model (Hermes fallback_providers tail). Bound to localhost only;
+# `tailscale serve --tcp 11435` exposes it to the tailnet (never the LAN).
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: metis-ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11435:11434"
+    environment:
+      OLLAMA_CONTEXT_LENGTH: "65536"  # Hermes Agent refuses models serving < 64k
+      OLLAMA_KEEP_ALIVE: "5m"          # free the GPU soon after a fallback burst
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"   # halves context memory so model + 32k fit in VRAM
+    volumes:
+      - models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+volumes:
+  models:

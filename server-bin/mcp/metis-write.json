@@ -1,0 +1,2 @@
+{"mcpServers": {"metis": {"command": "/home/box/metis/prod.sh",
+  "args": ["--profile", "mcp", "run", "--rm", "--no-deps", "-T", "-e", "HERMES_MCP_ACTOR_ID=metis-cron-agent", "mcp"]}}}

@@ -1,0 +1,19 @@
+# noodle (box) after the Hivelocity migration 2026-10-26: Metis runs on `metis` (100.113.69.27).
+# Only the claude/codex AI jobs stay here; they reach Metis over SSH (bin/metis-remote-prod.sh) and
+# post to Discord through the server (bin/discord_post.sh). Full old crontab:
+# /home/box/metis/crontab.box.pre-hivelocity-20261026
+CRON_TZ=America/Chicago
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+MAILTO=""
+J=/home/box/metis/bin/run-job.sh
+# Box watchdog: API tunnel + agent runner (never starts the old box stack).
+6,16,26,36,46,56 * * * *  /home/box/metis/bin/box_watchdog.sh >>/home/box/metis/logs/box-watchdog.log 2>&1
+# AI news for the 06:50 digest (sent by the server); Claude Code, Codex fallback.
+0 3 * * *                 $J metis-ai-news-digest local /home/box/metis/bin/ai_news_digest.sh
+# --- weekly agent jobs (Claude Code first, Codex fallback, Metis MCP over SSH) ---
+0 12 * * 0                $J metis-weekly-review discord /home/box/metis/bin/jobs/metis-weekly-review.sh
+0 4 * * 1                 $J metis-stale-project-review discord /home/box/metis/bin/jobs/metis-stale-project-review.sh
+# AI sprint coach: last run (wrap-up) Fri 2026-11-13; the script skips later Fridays. Remove after that.
+15 3 * * 5                $J metis-ai-curriculum-friday discord /home/box/metis/bin/jobs/metis-ai-curriculum-friday.sh
+*/5 * * * * /home/box/metis/bin/tailscale_keepalive.sh

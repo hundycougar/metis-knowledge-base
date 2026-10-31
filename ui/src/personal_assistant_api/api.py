@@ -1,0 +1,1056 @@
+from __future__ import annotations
+
+import os
+from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Literal, cast
+from uuid import UUID
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, Field
+from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from personal_assistant_api.auth import (
+    ABSOLUTE_SESSION_LIFETIME,
+    SESSION_COOKIE_NAME,
+    AuthenticationService,
+    CredentialError,
+    authentication_config,
+    get_authentication_service,
+    require_authenticated_session,
+)
+from personal_assistant_api.auth_repository import AuthUser
+from personal_assistant_api.core import (
+    AuditActor,
+    CoreRepository,
+    CoreService,
+    NotFoundError,
+    ProjectStatus,
+    RelationshipKind,
+    Scope,
+    TaskStatus,
+    ValidationError,
+    areas,
+    inbox_items,
+    people,
+    projects,
+    tasks,
+)
+from personal_assistant_api.database import get_session
+from personal_assistant_api.graph_query import GraphQueryService
+from personal_assistant_api.graph_sync import neo4j_projection_from_environment
+from personal_assistant_api.ingestion_service import IngestionRepository, IngestionService
+from personal_assistant_api.knowledge_service import KnowledgeRepository, KnowledgeService
+from personal_assistant_api.llm import chat_model_from_environment
+from personal_assistant_api.llm_log import database_recorder
+from personal_assistant_api.mem_export import MemExportReader
+from personal_assistant_api.planning_service import PlanningRepository, PlanningService
+from personal_assistant_api.priority import PlanningContext, PriorityValidationError
+from personal_assistant_api.retrieval_service import RetrievalService
+
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_authenticated_session)])
+
+
+class CreateAreaRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=500)
+    description: str | None = None
+    scope: Scope = Scope.PERSONAL
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1_024)
+
+
+class CreateProjectRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    area_id: UUID | None = None
+    description: str | None = None
+    scope: Scope = Scope.PERSONAL
+
+
+class QuickAddRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2_000)
+    scope: Scope = Scope.PERSONAL
+    project_id: UUID | None = None
+    area_id: UUID | None = None
+
+
+class CreateTaskRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    project_id: UUID | None = None
+    area_id: UUID | None = None
+    description: str | None = None
+    scope: Scope = Scope.PERSONAL
+    due_at: datetime | None = None
+    scheduled_at: datetime | None = None
+    start_after: datetime | None = None
+    parent_task_id: UUID | None = None
+    recurrence_rule: str | None = Field(default=None, max_length=200)
+    energy_required: str | None = Field(default=None, max_length=20)
+    estimated_minutes: int | None = Field(default=None, ge=0)
+    importance: int = Field(default=50, ge=0, le=100)
+    urgency: int = Field(default=50, ge=0, le=100)
+    tags: list[str] = Field(default_factory=list, max_length=25)
+    person_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    waiting_for_person_id: UUID | None = None
+
+
+class CreatePersonRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=200)
+    relationship_kind: RelationshipKind = RelationshipKind.PERSONAL
+    organization: str | None = Field(default=None, max_length=300)
+    job_title: str | None = Field(default=None, max_length=300)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=60)
+    notes: str | None = Field(default=None, max_length=20_000)
+    scope: Scope = Scope.PERSONAL
+
+
+class UpdatePersonRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    relationship_kind: RelationshipKind | None = None
+    organization: str | None = Field(default=None, max_length=300)
+    job_title: str | None = Field(default=None, max_length=300)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=60)
+    notes: str | None = Field(default=None, max_length=20_000)
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class EntityPeopleRequest(BaseModel):
+    person_ids: list[UUID] = Field(default_factory=list, max_length=20)
+
+
+class EntityTagsRequest(BaseModel):
+    tags: list[str] = Field(default_factory=list, max_length=25)
+
+
+class ConvertInboxRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    project_id: UUID | None = None
+    area_id: UUID | None = None
+    due_at: datetime | None = None
+    estimated_minutes: int | None = Field(default=None, ge=0)
+    importance: int = Field(default=50, ge=0, le=100)
+    urgency: int = Field(default=50, ge=0, le=100)
+    person_ids: list[UUID] = Field(default_factory=list, max_length=20)
+
+
+class DependencyRequest(BaseModel):
+    depends_on_task_id: UUID
+
+
+class UpdateProjectRequest(BaseModel):
+    area_id: UUID | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    description: str | None = None
+    desired_outcome: str | None = None
+    success_criteria: str | None = None
+    status: ProjectStatus | None = None
+    manual_priority: int | None = Field(default=None, ge=0, le=100)
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class UpdateTaskRequest(BaseModel):
+    project_id: UUID | None = None
+    area_id: UUID | None = None
+    parent_task_id: UUID | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    description: str | None = None
+    status: TaskStatus | None = None
+    due_at: datetime | None = None
+    scheduled_at: datetime | None = None
+    start_after: datetime | None = None
+    estimated_minutes: int | None = Field(default=None, ge=0)
+    recurrence_rule: str | None = Field(default=None, max_length=200)
+    energy_required: str | None = Field(default=None, max_length=20)
+    importance: int | None = Field(default=None, ge=0, le=100)
+    urgency: int | None = Field(default=None, ge=0, le=100)
+    waiting_for_person_id: UUID | None = None
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class ArchiveRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class CaptureInboxRequest(BaseModel):
+    captured_text: str = Field(min_length=1, max_length=20_000)
+    scope: Scope = Scope.PERSONAL
+
+
+class ProcessInboxRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class CreateKnowledgeRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=500)
+    content_markdown: str = Field(min_length=1, max_length=500_000)
+    scope: Scope = Scope.PERSONAL
+    tags: list[str] = Field(default_factory=list, max_length=25)
+
+
+class UpdateKnowledgeRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=500)
+    content_markdown: str | None = Field(default=None, min_length=1, max_length=500_000)
+    reason: str | None = Field(default=None, max_length=2_000)
+
+
+class KnowledgeSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1_000, pattern=r".*\S.*")
+    mode: Literal["lexical", "semantic", "hybrid"] = "lexical"
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class KnowledgeRetrieveRequest(KnowledgeSearchRequest):
+    graph_depth: int = Field(default=1, ge=1, le=3)
+    include_inferred: bool = False
+    minimum_confidence: float = Field(default=1.0, ge=0, le=1)
+
+
+class CreateMemImportRequest(BaseModel):
+    source_path: str = Field(min_length=1, max_length=2_000)
+    scope: Scope = Scope.PERSONAL
+
+
+class PriorityRecommendationRequest(BaseModel):
+    now: datetime
+    available_minutes: int = Field(ge=1, le=1_440)
+    energy_level: Literal["LOW", "MEDIUM", "HIGH", "DEEP_WORK"]
+    limit: int = Field(default=10, ge=1, le=100)
+    record_snapshot: bool = False
+
+
+def get_core_service(
+    session: Session = Depends(get_session),
+    owner: AuthUser = Depends(require_authenticated_session),
+) -> Generator[CoreService]:
+    try:
+        yield CoreService(CoreRepository(session), actor=AuditActor("USER", str(owner.id)))
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def get_planning_service(
+    session: Session = Depends(get_session),
+    owner: AuthUser = Depends(require_authenticated_session),
+) -> Generator[PlanningService]:
+    try:
+        yield PlanningService(
+            CoreService(CoreRepository(session), actor=AuditActor("USER", str(owner.id))),
+            PlanningRepository(session),
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def get_knowledge_service(
+    session: Session = Depends(get_session),
+    owner: AuthUser = Depends(require_authenticated_session),
+) -> Generator[KnowledgeService]:
+    try:
+        yield KnowledgeService(
+            KnowledgeRepository(session),
+            actor=AuditActor("USER", str(owner.id)),
+            chat_model=chat_model_from_environment(os.environ, database_recorder()),
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def get_ingestion_service(
+    session: Session = Depends(get_session),
+    owner: AuthUser = Depends(require_authenticated_session),
+) -> Generator[IngestionService]:
+    try:
+        yield IngestionService(
+            IngestionRepository(session), actor=AuditActor("USER", str(owner.id))
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def get_graph_query_service() -> GraphQueryService:
+    return GraphQueryService(neo4j_projection_from_environment(os.environ))
+
+
+class _GraphRetrievalAdapter:
+    def paths(self, entity_id: str, depth: int, limit: int) -> list[dict[str, object]]:
+        graph = get_graph_query_service()
+        return list(graph.paths_from(UUID(entity_id), depth=depth, limit=limit)["paths"])
+
+
+def get_retrieval_service(
+    session: Session = Depends(get_session),
+    owner: AuthUser = Depends(require_authenticated_session),
+) -> Generator[RetrievalService]:
+    try:
+        yield RetrievalService(
+            KnowledgeService(KnowledgeRepository(session), actor=AuditActor("USER", str(owner.id))),
+            _GraphRetrievalAdapter(),
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def _mem_import_path(source_path: str) -> Path:
+    root_value = os.environ.get("MEM_IMPORT_ROOT")
+    if not root_value:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Mem import root is not configured",
+        )
+    requested_path = Path(source_path)
+    if requested_path.is_absolute():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Mem export path is outside the configured import root",
+        )
+    root = Path(root_value).resolve()
+    resolved_path = (root / requested_path).resolve()
+    if not resolved_path.is_relative_to(root):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Mem export path is outside the configured import root",
+        )
+    return resolved_path
+
+
+def _translate_error(error: Exception) -> HTTPException:
+    if isinstance(error, NotFoundError):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    if isinstance(error, ValidationError):
+        return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
+    if isinstance(error, IntegrityError):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Conflicting domain state"
+        )
+    raise error
+
+
+def _session_payload(owner: AuthUser) -> dict[str, object]:
+    return {"authenticated": True, "user": {"id": str(owner.id), "username": owner.username}}
+
+
+@router.post("/auth/login", tags=["auth"])
+async def login(
+    request: Request,
+    response: Response,
+    authentication: AuthenticationService = Depends(get_authentication_service),
+) -> dict[str, object]:
+    try:
+        credentials = LoginRequest.model_validate(await request.json())
+        token = authentication.login(credentials.username, credentials.password)
+    except CredentialError, PydanticValidationError, ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
+        ) from None
+    owner = authentication.authenticate_session(token)
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
+        )
+    config = authentication_config()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=int(ABSOLUTE_SESSION_LIFETIME.total_seconds()),
+        expires=datetime.now(UTC) + ABSOLUTE_SESSION_LIFETIME,
+        path="/",
+        secure=config.session_cookie_secure,
+        httponly=True,
+        samesite="strict",
+    )
+    return _session_payload(owner)
+
+
+@router.get("/auth/session", tags=["auth"])
+def get_auth_session(owner: AuthUser = Depends(require_authenticated_session)) -> dict[str, object]:
+    return _session_payload(owner)
+
+
+@router.post("/auth/logout", tags=["auth"])
+def logout(
+    response: Response,
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    authentication: AuthenticationService = Depends(get_authentication_service),
+) -> dict[str, str]:
+    if session_token:
+        authentication.logout(session_token)
+    config = authentication_config()
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        secure=config.session_cookie_secure,
+        httponly=True,
+        samesite="strict",
+    )
+    return {"status": "logged_out"}
+
+
+@router.get("/context/today", tags=["context"])
+def get_today_context(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    context = service.today_context()
+    return {
+        "now": context["now"].isoformat(),  # type: ignore[union-attr]
+        "task_counts": context["task_counts"],
+        "active_project_count": context["active_project_count"],
+    }
+
+
+@router.post("/priorities/recommend", tags=["priorities"])
+def recommend_priorities(
+    request: PriorityRecommendationRequest,
+    service: PlanningService = Depends(get_planning_service),
+) -> dict[str, object]:
+    context = PlanningContext(
+        now=request.now,
+        available_minutes=request.available_minutes,
+        energy_level=request.energy_level,
+    )
+    try:
+        return service.recommend(
+            context, limit=request.limit, record_snapshot=request.record_snapshot, origin="REST"
+        )
+    except PriorityValidationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+
+
+@router.get("/areas", tags=["areas"])
+def list_areas(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> list[dict[str, object]]:
+    return service.repository.list_active(areas, offset, limit)
+
+
+@router.post("/areas", status_code=status.HTTP_201_CREATED, tags=["areas"])
+def create_area(
+    request: CreateAreaRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    return service.create_area(request.name, request.description, request.scope)
+
+
+@router.get("/projects", tags=["projects"])
+def list_projects(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> list[dict[str, object]]:
+    return service.repository.list_active(projects, offset, limit)
+
+
+@router.post("/projects", status_code=status.HTTP_201_CREATED, tags=["projects"])
+def create_project(
+    request: CreateProjectRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return service.create_project(
+            request.title, request.area_id, request.description, request.scope
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/projects/{project_id}", tags=["projects"])
+def get_project(
+    project_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return service.get_project(project_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/projects/{project_id}", tags=["projects"])
+def archive_project(
+    project_id: UUID,
+    request: ArchiveRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return service.archive_project(project_id, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/projects/{project_id}/status", tags=["projects"])
+def get_project_status(
+    project_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return service.get_project_status(project_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/projects/{project_id}", tags=["projects"])
+def update_project(
+    project_id: UUID,
+    request: UpdateProjectRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        changes = request.model_dump(exclude={"reason"}, exclude_unset=True)
+        return service.update_project(project_id, changes, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/tasks", tags=["tasks"])
+def list_tasks(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> list[dict[str, object]]:
+    rows = service.repository.list_active(tasks, offset, limit)
+    return _tasks_with_relations(service, rows)
+
+
+def _tasks_with_relations(
+    service: CoreService, rows: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """Attach tags and associated people to task rows in two batched queries, not per row."""
+    tags_by_task = service.repository.tag_names_for_entities(
+        [cast(UUID, row["id"]) for row in rows]
+    )
+    people_by_task = service.repository.people_for_tasks([cast(UUID, row["id"]) for row in rows])
+    return [
+        {
+            **row,
+            "tags": tags_by_task.get(cast(UUID, row["id"]), []),
+            "people": people_by_task.get(cast(UUID, row["id"]), []),
+        }
+        for row in rows
+    ]
+
+
+@router.post("/tasks", status_code=status.HTTP_201_CREATED, tags=["tasks"])
+def create_task(
+    request: CreateTaskRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        task = service.create_task(
+            request.title,
+            request.project_id,
+            request.area_id,
+            request.description,
+            request.scope,
+            due_at=request.due_at,
+            scheduled_at=request.scheduled_at,
+            start_after=request.start_after,
+            parent_task_id=request.parent_task_id,
+            recurrence_rule=request.recurrence_rule,
+            energy_required=request.energy_required,
+            estimated_minutes=request.estimated_minutes,
+            importance=request.importance,
+            urgency=request.urgency,
+            waiting_for_person_id=request.waiting_for_person_id,
+        )
+        applied = (
+            service.set_entity_tags(cast(UUID, task["id"]), request.tags) if request.tags else []
+        )
+        people_applied = (
+            service.set_task_people(cast(UUID, task["id"]), request.person_ids)
+            if request.person_ids
+            else []
+        )
+        return {
+            **task,
+            "tags": applied,
+            "person_ids": [str(person_id) for person_id in people_applied],
+        }
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/tasks/completed", tags=["tasks"])
+def list_completed_tasks(
+    since_days: int = Query(default=7, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=200),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """List recently finished work.
+
+    Declared before /tasks/{task_id} on purpose: FastAPI matches in declaration order, so
+    the UUID route would otherwise swallow the literal "completed" path segment.
+    """
+    since = datetime.now(UTC) - timedelta(days=since_days)
+    try:
+        result = service.completed_tasks(since, limit)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+    rows = cast(list[dict[str, object]], result["results"])
+    return {
+        "since": result["since"],
+        "since_days": since_days,
+        "results": _tasks_with_relations(service, rows),
+    }
+
+
+@router.post("/tasks/quick-add", status_code=status.HTTP_201_CREATED, tags=["tasks"])
+def quick_add_task(
+    request: QuickAddRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    """Create one task from a natural-language line (dates, recurrence, #tags, @people)."""
+    try:
+        result = service.quick_add(
+            request.text,
+            datetime.now(UTC),
+            request.scope,
+            project_id=request.project_id,
+            area_id=request.area_id,
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+    return cast(dict[str, object], result)
+
+
+@router.get("/tasks/view/{view}", tags=["tasks"])
+def task_view(
+    view: str,
+    project_id: UUID | None = Query(default=None),
+    tag: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=100, ge=1, le=200),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Agenda-style bucketed view of open work: open, today, upcoming, waiting, next, someday.
+
+    Declared before /tasks/{task_id} on purpose (same shadowing trap as
+    /tasks/completed): the UUID route would otherwise capture "view".
+    """
+    try:
+        result = service.list_tasks(
+            view, now=datetime.now(UTC), project_id=project_id, tag=tag, limit=limit
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+    rows = cast(list[dict[str, object]], result["tasks"])
+    return {**result, "tasks": _tasks_with_relations(service, rows)}
+
+
+@router.get("/tasks/{task_id}/children", tags=["tasks"])
+def task_children(
+    task_id: UUID, service: CoreService = Depends(get_core_service)
+) -> list[dict[str, object]]:
+    """Direct subtasks of one task, so the browser can render a checklist."""
+    try:
+        service.get_task(task_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+    rows = [
+        row
+        for row in service.repository.list_active(tasks, 0, 10_000)
+        if row.get("parent_task_id") == task_id
+    ]
+    return _tasks_with_relations(service, rows)
+
+
+@router.get("/tasks/{task_id}", tags=["tasks"])
+def get_task(task_id: UUID, service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    try:
+        task = service.get_task(task_id)
+        related = _tasks_with_relations(service, [task])[0]
+        return {**related, "waiting_for_person": service.waiting_for_person(task)}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.put("/tasks/{task_id}/tags", tags=["tasks"])
+def set_task_tags(
+    task_id: UUID,
+    request: EntityTagsRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        service.get_task(task_id)
+        return {"task_id": task_id, "tags": service.set_entity_tags(task_id, request.tags)}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/tags", tags=["tags"])
+def list_tags(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    return {"tags": service.list_tags()}
+
+
+@router.get("/people", tags=["people"])
+def list_people(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> list[dict[str, object]]:
+    return service.repository.list_active(people, offset, limit)
+
+
+@router.post("/people", status_code=status.HTTP_201_CREATED, tags=["people"])
+def create_person(
+    request: CreatePersonRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return service.create_person(
+            request.display_name,
+            request.relationship_kind,
+            request.scope,
+            organization=request.organization,
+            job_title=request.job_title,
+            email=request.email,
+            phone=request.phone,
+            notes=request.notes,
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/people/search", tags=["people"])
+def search_people(
+    q: str = Query(min_length=1, max_length=300),
+    limit: int = Query(default=20, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return {"query": q.strip(), "results": service.search_people(q, limit)}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/people/{person_id}", tags=["people"])
+def get_person(
+    person_id: UUID,
+    include_terminal: bool = Query(default=False),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Full relationship view: profile plus associated tasks, projects, and waiting counts."""
+    try:
+        return service.person_context(person_id, include_terminal=include_terminal)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/people/{person_id}", tags=["people"])
+def update_person(
+    person_id: UUID,
+    request: UpdatePersonRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        changes = request.model_dump(exclude={"reason"}, exclude_unset=True)
+        return service.update_person(person_id, changes, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/people/{person_id}", tags=["people"])
+def archive_person(
+    person_id: UUID,
+    request: ArchiveRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return service.archive_person(person_id, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.put("/tasks/{task_id}/people", tags=["tasks"])
+def set_task_people(
+    task_id: UUID,
+    request: EntityPeopleRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        applied = service.set_task_people(task_id, request.person_ids)
+        return {"task_id": task_id, "person_ids": [str(person_id) for person_id in applied]}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.put("/projects/{project_id}/people", tags=["projects"])
+def set_project_people(
+    project_id: UUID,
+    request: EntityPeopleRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        applied = service.set_project_people(project_id, request.person_ids)
+        return {"project_id": project_id, "person_ids": [str(person_id) for person_id in applied]}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/tasks/{task_id}", tags=["tasks"])
+def update_task(
+    task_id: UUID,
+    request: UpdateTaskRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        changes = request.model_dump(exclude={"reason"}, exclude_unset=True)
+        return service.update_task(task_id, changes, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/tasks/{task_id}", tags=["tasks"])
+def archive_task(
+    task_id: UUID,
+    request: ArchiveRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return service.archive_task(task_id, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/tasks/{task_id}/complete", tags=["tasks"])
+def complete_task(
+    task_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return service.complete_task(task_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/tasks/{task_id}/dependencies", status_code=status.HTTP_201_CREATED, tags=["tasks"])
+def add_dependency(
+    task_id: UUID,
+    request: DependencyRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, str]:
+    try:
+        service.add_dependency(task_id, request.depends_on_task_id)
+        return {"status": "created"}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/knowledge", status_code=status.HTTP_201_CREATED, tags=["knowledge"])
+def create_knowledge_document(
+    request: CreateKnowledgeRequest, service: KnowledgeService = Depends(get_knowledge_service)
+) -> dict[str, object]:
+    try:
+        document = service.create_document(request.title, request.content_markdown, request.scope)
+        applied = (
+            service.set_entity_tags(cast(UUID, document["id"]), request.tags)
+            if request.tags
+            else []
+        )
+        return {**document, "tags": applied}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/knowledge/{document_id}/index", tags=["knowledge"])
+def index_knowledge_document(
+    document_id: UUID, service: KnowledgeService = Depends(get_knowledge_service)
+) -> dict[str, object]:
+    try:
+        return service.index_document(document_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/knowledge", tags=["knowledge"])
+def list_knowledge_documents(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    service: KnowledgeService = Depends(get_knowledge_service),
+) -> dict[str, object]:
+    payload = service.list_documents(offset, limit)
+    rows = cast(list[dict[str, object]], payload["results"])
+    tags_by_document = service.repository.tag_names_for_entities(
+        [cast(UUID, row["id"]) for row in rows]
+    )
+    return {
+        "results": [
+            {**row, "tags": tags_by_document.get(cast(UUID, row["id"]), [])} for row in rows
+        ]
+    }
+
+
+@router.patch("/knowledge/{document_id}", tags=["knowledge"])
+def update_knowledge_document(
+    document_id: UUID,
+    request: UpdateKnowledgeRequest,
+    service: KnowledgeService = Depends(get_knowledge_service),
+) -> dict[str, object]:
+    try:
+        return service.update_document(
+            document_id,
+            request.model_dump(exclude_unset=True, exclude={"reason"}),
+            request.reason,
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.put("/knowledge/{document_id}/tags", tags=["knowledge"])
+def set_knowledge_tags(
+    document_id: UUID,
+    request: EntityTagsRequest,
+    service: KnowledgeService = Depends(get_knowledge_service),
+) -> dict[str, object]:
+    try:
+        service.get_document(document_id)
+        return {
+            "document_id": document_id,
+            "tags": service.set_entity_tags(document_id, request.tags),
+        }
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/knowledge/{document_id}", tags=["knowledge"])
+def get_knowledge_document(
+    document_id: UUID, service: KnowledgeService = Depends(get_knowledge_service)
+) -> dict[str, object]:
+    try:
+        return {**service.get_document(document_id), "tags": service.tags_for_entity(document_id)}
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/knowledge/retrieve", tags=["knowledge"])
+def retrieve_knowledge(
+    request: KnowledgeRetrieveRequest, service: RetrievalService = Depends(get_retrieval_service)
+) -> dict[str, object]:
+    try:
+        return service.retrieve(
+            request.query,
+            mode=request.mode,
+            limit=request.limit,
+            graph_depth=request.graph_depth,
+            include_inferred=request.include_inferred,
+            minimum_confidence=request.minimum_confidence,
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/knowledge/search", tags=["knowledge"])
+def search_knowledge(
+    request: KnowledgeSearchRequest, service: KnowledgeService = Depends(get_knowledge_service)
+) -> dict[str, object]:
+    try:
+        return service.search_documents(request.query, request.mode, request.limit)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/imports", status_code=status.HTTP_201_CREATED, tags=["imports"])
+def create_mem_import(
+    request: CreateMemImportRequest,
+    service: IngestionService = Depends(get_ingestion_service),
+) -> dict[str, object]:
+    try:
+        source_path = _mem_import_path(request.source_path)
+        notes = MemExportReader().read(source_path)
+        result = service.import_mem_notes(source_path, notes, request.scope)
+        return service.get_run(result["id"])
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/imports/{run_id}", tags=["imports"])
+def get_mem_import_status(
+    run_id: UUID, service: IngestionService = Depends(get_ingestion_service)
+) -> dict[str, object]:
+    try:
+        return service.get_run(run_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/imports/{run_id}/retry", status_code=status.HTTP_201_CREATED, tags=["imports"])
+def retry_mem_import(
+    run_id: UUID, service: IngestionService = Depends(get_ingestion_service)
+) -> dict[str, object]:
+    try:
+        return service.retry_failed_run(run_id)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/inbox", tags=["inbox"])
+def list_inbox(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> list[dict[str, object]]:
+    return service.repository.list_active(inbox_items, offset, limit)
+
+
+@router.post("/inbox/{inbox_item_id}/process", tags=["inbox"])
+def process_inbox(
+    inbox_item_id: UUID,
+    request: ProcessInboxRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return service.process_inbox(inbox_item_id, request.reason)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/graph/entities/{entity_id}/paths", tags=["graph"])
+def graph_paths(
+    entity_id: UUID,
+    depth: int = Query(default=1, ge=1, le=3),
+    limit: int = Query(default=20, ge=1, le=100),
+    service: GraphQueryService = Depends(get_graph_query_service),
+) -> dict[str, object]:
+    try:
+        return service.paths_from(entity_id, depth=depth, limit=limit)
+    except (ConnectionError, RuntimeError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Graph projection is unavailable",
+        ) from error
+
+
+@router.post("/inbox/{inbox_item_id}/convert", tags=["inbox"])
+def convert_inbox(
+    inbox_item_id: UUID,
+    request: ConvertInboxRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return service.convert_inbox_item(
+            inbox_item_id,
+            title=request.title,
+            project_id=request.project_id,
+            area_id=request.area_id,
+            due_at=request.due_at,
+            estimated_minutes=request.estimated_minutes,
+            importance=request.importance,
+            urgency=request.urgency,
+            person_ids=request.person_ids,
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/inbox", status_code=status.HTTP_201_CREATED, tags=["inbox"])
+def capture_inbox(
+    request: CaptureInboxRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    return service.capture_inbox(request.captured_text, request.scope)

@@ -1,0 +1,107 @@
+services:
+  caddy:
+    # Public HTTPS entrypoint, retired (ADR-010: tailnet-only). Profile-gated so
+    # `compose up -d` (incl. the Hermes stack watchdog) can never resurrect it.
+    profiles: ["public"]
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    environment:
+      ASSISTANT_DOMAIN: ${ASSISTANT_DOMAIN:?Set the public DNS name}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME contact email}
+    volumes:
+      - ./infra/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    networks: [internal]
+
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+  neo4j:
+    ports: !reset []
+    restart: unless-stopped
+  api:
+    restart: unless-stopped
+    # Loopback only; `tailscale serve` publishes just /capture to the tailnet.
+    ports: !override
+      - "127.0.0.1:18000:8000"
+    environment:
+      DEPLOYMENT_ENV: production
+      PUBLIC_ORIGIN: https://${ASSISTANT_DOMAIN:?Set the public DNS name}
+      SESSION_COOKIE_SECURE: "true"
+      # Daily View v2 cutover day (YYYY-MM-DD; empty = old layout everywhere). See daily_view_service.py.
+      DAILY_V2_FROM: ${DAILY_V2_FROM:-}
+      # The dashboard's Download PDF (harness_ops note_pdf) embeds plugin images from here.
+      METIS_PLUGIN_IMAGE_DIR: /run/metis-plugin-images
+    volumes:
+      - ${METIS_PLUGIN_IMAGE_HOST_DIR:-/home/ubuntu/.hermes/plugins/personal-assistant/dashboard/images}:/run/metis-plugin-images:ro
+  mcp:
+    environment:
+      EMAIL_READ_ACCOUNTS: personal=/run/metis-secrets/gmail-capture-token.json,dolence=/run/hermes-google-token.json
+      DAILY_V2_FROM: ${DAILY_V2_FROM:-}
+      # assistant.knowledge.pdf writes here; the host path is a Hermes media root, so the
+      # returned MEDIA:<host path> attaches. Create both host dirs as ubuntu before first use.
+      METIS_PDF_EXPORT_DIR: /run/metis-exports
+      METIS_PDF_EXPORT_HOST_DIR: ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}
+      METIS_PLUGIN_IMAGE_DIR: /run/metis-plugin-images
+    volumes:
+      - ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}:/run/metis-exports
+      - ${METIS_PLUGIN_IMAGE_HOST_DIR:-/home/ubuntu/.hermes/plugins/personal-assistant/dashboard/images}:/run/metis-plugin-images:ro
+      # Read-only Gmail tokens for assistant.email.search/get (never written back).
+      - ${METIS_SECRETS_HOST_DIR:-/home/ubuntu/metis-secrets}:/run/metis-secrets:ro
+      - ${HERMES_GOOGLE_TOKEN_FILE:-/home/ubuntu/.hermes/google_token.json}:/run/hermes-google-token.json:ro
+  capture-worker:
+    environment:
+      GMAIL_TOKEN_FILE: /run/metis-secrets/gmail-capture-token.json
+      DAILY_V2_FROM: ${DAILY_V2_FROM:-}
+      # Morning digest email goes out from the Hermes Google account (gmail.send scope).
+      DIGEST_GMAIL_TOKEN_FILE: /run/hermes-google-token.json
+      AI_DIGEST_EMAIL_TO: ${AI_DIGEST_EMAIL_TO:-}
+    volumes:
+      # Gmail OAuth token for label-based email capture (read-only; never written back).
+      - ${METIS_SECRETS_HOST_DIR:-/home/ubuntu/metis-secrets}:/run/metis-secrets:ro
+      - ${HERMES_GOOGLE_TOKEN_FILE:-/home/ubuntu/.hermes/google_token.json}:/run/hermes-google-token.json:ro
+  web:
+    environment:
+      VITE_ALLOWED_HOSTS: ${ASSISTANT_DOMAIN:?Set the public DNS name}
+    ports: !reset []
+
+
+  beszel:
+    # Machine monitoring hub (graphs, thresholds, alerts). Tailnet only: `tailscale serve`
+    # publishes 127.0.0.1:8090 at :9122. Alerts go to api:8000/capture/alert (ALERT_TOKEN).
+    image: henrygd/beszel:0.21.0
+    restart: unless-stopped
+    environment:
+      APP_URL: https://metis.tail8bf3d1.ts.net:9122
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - beszel-data:/beszel_data
+      - beszel-socket:/beszel_socket
+    networks: [internal]
+
+  beszel-agent:
+    # This VPS's agent. Host network for real interface stats; the hub reaches it over the
+    # shared unix socket, so no port opens. BESZEL_AGENT_KEY = the hub's public key
+    # (Beszel -> Add system); until it is set the agent exits and restarts.
+    image: henrygd/beszel-agent:0.21.0
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      LISTEN: /beszel_socket/beszel.sock
+      KEY: ${BESZEL_AGENT_KEY:-}
+    volumes:
+      - beszel-agent-data:/var/lib/beszel-agent
+      - beszel-socket:/beszel_socket
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  caddy-data:
+  caddy-config:
+  beszel-data:
+  beszel-socket:
+  beszel-agent-data:

@@ -1,0 +1,45 @@
+[project]
+name = "personal-assistant-api"
+version = "0.1.0"
+description = "FastAPI service for the Personal Assistant Harness"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "alembic>=1.14,<2.0",
+    "argon2-cffi>=25.1.0",
+    "boto3>=1.35,<2.0",
+    "fastapi>=0.115,<1.0",
+    "mcp>=1.0,<2.0",
+    "neo4j>=5.28,<6.0",
+    "psycopg[binary]>=3.2,<4.0",
+    "python-multipart>=0.0.20,<1.0",
+    "python-dateutil>=2.9,<3.0",
+    "sqlalchemy>=2.0,<3.0",
+    "uvicorn[standard]>=0.34,<1.0",
+    "trafilatura>=2.0,<3.0",
+    "weasyprint>=66,<70",
+    "markdown-it-py>=3.0,<5.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28,<1.0",
+    "pytest>=8.3,<9.0",
+    "pytest-cov>=6.0,<7.0",
+    "ruff>=0.9,<1.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["personal_assistant_api"]

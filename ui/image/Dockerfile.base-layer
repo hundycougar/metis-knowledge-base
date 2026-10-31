@@ -1,0 +1,3 @@
+# Test-only layer: production image + PR #1 (ce0b05fb) API source.
+FROM personal-assistant-design-python:latest
+COPY src/personal_assistant_api /app/src/personal_assistant_api

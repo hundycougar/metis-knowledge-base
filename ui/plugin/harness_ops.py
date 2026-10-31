@@ -1,0 +1,647 @@
+"""Whitelisted harness mutations, executed inside the api container.
+
+Reads one JSON command from stdin and dispatches to a fixed set of operations. The
+request never supplies code -- only an op name and arguments -- so the dashboard cannot
+turn this into arbitrary execution.
+
+Every write goes through the application services rather than SQL, so validation,
+chunking, provenance and the audit event happen exactly as they do for the REST API and
+the MCP tools. Writes are attributed to a HERMES/dashboard actor.
+"""
+
+import json
+import sys
+from datetime import UTC, datetime
+from uuid import UUID
+
+from personal_assistant_api.core import (
+    AuditActor,
+    CoreRepository,
+    CoreService,
+    Scope,
+    TaskStatus,
+)
+from personal_assistant_api.database import session_factory
+from personal_assistant_api.knowledge_service import KnowledgeRepository, KnowledgeService
+from personal_assistant_api.memory_service import MemoryService
+from personal_assistant_api.person_dossier import PersonDossierService, default_aliases
+from personal_assistant_api.travel_service import TravelService
+from personal_assistant_api.triage_service import TriageRepository, TriageService
+
+ACTOR = AuditActor("HERMES", "dashboard")
+
+
+def _parse_dt(value):
+    """ISO-8601 string to a timezone-aware datetime; pass through datetimes/None."""
+    if value is None or isinstance(value, datetime):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _parse_uuid(value):
+    if value is None or isinstance(value, UUID):
+        return value
+    text = str(value).strip()
+    return UUID(text) if text else None
+
+
+def note_pdf(session, args):
+    """Render the saved note with the assistant.knowledge.pdf renderer; base64 for transport."""
+    import base64
+
+    from personal_assistant_api.knowledge_pdf import render_document_pdf
+
+    document_id = _parse_uuid(args["document_id"])
+    document = _knowledge(session).get_document(document_id)
+    filename, data = render_document_pdf(
+        document_id,
+        str(document.get("title") or "Untitled note"),
+        str(document.get("content_markdown") or ""),
+    )
+    return {"filename": filename, "pdf_b64": base64.b64encode(data).decode("ascii")}
+
+
+def system_alerts(session, args):
+    """Recent machine-health alerts (Beszel + watchdog), newest first, for the Health tab."""
+    from personal_assistant_api.nudges import NudgeRepository
+    from personal_assistant_api.system_alerts import FEATURE
+
+    return {"alerts": NudgeRepository(session).recent(FEATURE, int(args.get("limit") or 50))}
+
+
+def note_opened(session, args):
+    """Record that the owner opened a note in the dashboard (ranks "relevant but forgotten")."""
+    _knowledge(session).record_open(_parse_uuid(args["document_id"]), "dashboard")
+    return {"ok": True}
+
+
+_DAILY_ACTIONS = {
+    "view", "dates", "notes_set", "meeting_notes_set", "promote", "refresh_priorities",
+    "meeting_attended",
+}
+
+
+def daily(session, args):
+    """The Daily View (Wave 2) through the service layer: view, notes, meeting notes, promote."""
+    from personal_assistant_api.daily_notes import DailyNoteService, handle
+
+    action = args.get("action")
+    if action not in _DAILY_ACTIONS:
+        raise ValueError(f"unknown daily action: {action}")
+    return handle(DailyNoteService(_knowledge(session)), {**args, "op": action})
+
+
+def _core(session):
+    return CoreService(CoreRepository(session), actor=ACTOR)
+
+
+def _knowledge(session):
+    return KnowledgeService(KnowledgeRepository(session), actor=ACTOR)
+
+
+def create_task(session, args):
+    service = _core(session)
+    kwargs = {}
+    if "parent_task_id" in args:
+        kwargs["parent_task_id"] = _parse_uuid(args["parent_task_id"])
+    if "scheduled_at" in args:
+        kwargs["scheduled_at"] = _parse_dt(args["scheduled_at"])
+    if "start_after" in args:
+        kwargs["start_after"] = _parse_dt(args["start_after"])
+    if "recurrence_rule" in args:
+        # Blank string clears the rule (the service normalizes it to None).
+        kwargs["recurrence_rule"] = args["recurrence_rule"]
+    if "energy_required" in args:
+        kwargs["energy_required"] = args["energy_required"] or None
+    if "source" in args:
+        kwargs["source"] = args["source"]
+    task = service.create_task(
+        args["title"],
+        _parse_uuid(args.get("project_id")),
+        _parse_uuid(args.get("area_id")),
+        args.get("description") or None,
+        Scope.PERSONAL,
+        due_at=_parse_dt(args.get("due_at")),
+        estimated_minutes=args.get("estimated_minutes"),
+        importance=int(args.get("importance", 50)),
+        urgency=int(args.get("urgency", 50)),
+        waiting_for_person_id=_parse_uuid(args.get("waiting_for_person_id")),
+        **kwargs,
+    )
+    tags = [t.strip() for t in (args.get("tags") or []) if t and t.strip()]
+    if tags:
+        service.set_entity_tags(task["id"], tags)
+    person_ids = [UUID(pid) for pid in (args.get("person_ids") or []) if pid]
+    if person_ids:
+        service.set_task_people(task["id"], person_ids)
+    return {"id": str(task["id"]), "title": task["title"]}
+
+
+def quick_add(session, args):
+    """Create one task from a natural-language line; the service parses it."""
+    result = _core(session).quick_add(
+        args["text"],
+        datetime.now(UTC),
+        Scope.PERSONAL,
+        project_id=_parse_uuid(args.get("project_id")),
+        area_id=_parse_uuid(args.get("area_id")),
+    )
+    task = result["task"]
+    return {
+        "id": str(task["id"]),
+        "title": task["title"],
+        "recurrence_rule": task.get("recurrence_rule"),
+        "due_at": task.get("due_at"),
+        "estimated_minutes": task.get("estimated_minutes"),
+        "tags": list(result["parsed"].get("tags") or []),
+        "people_resolved": result["people_resolved"],
+        "people_unresolved": result["people_unresolved"],
+        "parsed": result["parsed"],
+    }
+
+
+def complete_task(session, args):
+    result = _core(session).complete_task(UUID(args["task_id"]))
+    return {"id": str(result["id"]), "status": result.get("status")}
+
+
+def update_task(session, args):
+    changes = {}
+    for key in ("title", "description", "estimated_minutes", "importance", "urgency",
+                "status", "energy_required"):
+        if key in args and args[key] is not None:
+            changes[key] = args[key]
+    for key in ("due_at", "scheduled_at", "start_after"):
+        if key in args:
+            changes[key] = _parse_dt(args[key])
+    if "recurrence_rule" in args:
+        # Blank string clears the rule (the service normalizes it to None).
+        changes["recurrence_rule"] = args["recurrence_rule"]
+    for key in ("project_id", "area_id", "parent_task_id"):
+        if key in args:
+            changes[key] = _parse_uuid(args[key])
+    service = _core(session)
+    task_id = UUID(args["task_id"])
+    if "waiting_for_person_id" in args:
+        changes["waiting_for_person_id"] = _parse_uuid(args["waiting_for_person_id"])
+    if changes:
+        service.update_task(task_id, changes, args.get("reason") or "edited from dashboard")
+    if args.get("tags") is not None:
+        service.set_entity_tags(task_id, [t.strip() for t in args["tags"] if t and t.strip()])
+    if args.get("person_ids") is not None:
+        service.set_task_people(task_id, [UUID(pid) for pid in args["person_ids"] if pid])
+    return {"id": args["task_id"]}
+
+
+def capture(session, args):
+    item = _core(session).capture_inbox(args["text"], Scope.PERSONAL)
+    return {"id": str(item["id"])}
+
+
+def convert_inbox(session, args):
+    task = _core(session).convert_inbox_item(
+        UUID(args["inbox_item_id"]),
+        title=args.get("title") or None,
+        person_ids=[UUID(p) for p in args.get("person_ids") or [] if p] or None,
+    )
+    return {"id": str(task["id"]), "title": task["title"]}
+
+
+def process_inbox(session, args):
+    _core(session).process_inbox(UUID(args["inbox_item_id"]), "reviewed from dashboard")
+    return {"id": args["inbox_item_id"]}
+
+
+def create_note(session, args):
+    document = _knowledge(session).create_document(
+        args.get("title") or None,
+        args["content_markdown"],
+        Scope.PERSONAL,
+        document_type=(args.get("document_type") or "NOTE").strip().upper() or "NOTE",
+    )
+    tags = [t.strip() for t in (args.get("tags") or []) if t and t.strip()]
+    if tags:
+        _knowledge(session).set_entity_tags(document["id"], tags)
+    return {"id": str(document["id"])}
+
+
+def update_note(session, args):
+    changes = {}
+    if args.get("title") is not None:
+        changes["title"] = args["title"] or None
+    if args.get("content_markdown"):
+        changes["content_markdown"] = args["content_markdown"]
+    knowledge = _knowledge(session)
+    document = knowledge.update_document(
+        UUID(args["document_id"]), changes, "edited from dashboard"
+    )
+    return {"id": str(document["id"])}
+
+
+def set_note_tags(session, args):
+    knowledge = _knowledge(session)
+    document_id = UUID(args["document_id"])
+    knowledge.get_document(document_id)
+    tags = knowledge.set_entity_tags(
+        document_id, [t.strip() for t in (args.get("tags") or []) if t and t.strip()]
+    )
+    return {"document_id": args["document_id"], "tags": tags}
+
+
+def search_knowledge(session, args):
+    response = _knowledge(session).search_documents(
+        args["query"], args.get("mode", "lexical"), int(args.get("limit", 20))
+    )
+    results = []
+    for row in response["results"]:
+        best = row["matches"][0]
+        results.append({
+            "document_id": str(row["document_id"]),
+            "title": row["title"],
+            "match_type": row["match_type"],
+            "score": row["score"],
+            "match_count": len(row["matches"]),
+            "snippet": best["snippet"],
+            "highlights": best["highlights"],
+        })
+    return {"mode": response["mode"], "results": results}
+
+
+def recommend(session, args):
+    from datetime import UTC, datetime
+
+    from personal_assistant_api.planning_service import PlanningRepository, PlanningService
+    from personal_assistant_api.priority import PlanningContext
+
+    core = _core(session)
+    planning = PlanningService(core, PlanningRepository(session))
+    context = PlanningContext(
+        datetime.now(UTC), int(args.get("available_minutes", 45)), args.get("energy", "MEDIUM")
+    )
+    result = planning.recommend(context, limit=int(args.get("limit", 5)), record_snapshot=False)
+    return {
+        "recommendations": [
+            {
+                "task_id": str(r["task_id"]),
+                "title": r.get("title"),
+                "score": r["score"],
+                "explanation": r["explanation"],
+            }
+            for r in result["recommendations"]
+        ]
+    }
+
+
+def index_note(session, args):
+    """Regenerate a document's embeddings through the scope-governed provider policy."""
+    result = _knowledge(session).index_document(UUID(args["document_id"]))
+    return {"embedded_chunks": result.get("embedded_chunks"), "model": result.get("model")}
+
+
+def create_area(session, args):
+    """Create a queue; a top-level one may be WORK, a sub-queue takes its parent's scope."""
+    area = _core(session).create_area(
+        args["name"],
+        args.get("description") or None,
+        Scope.WORK if args.get("scope") == "WORK" else Scope.PERSONAL,
+        parent_area_id=_parse_uuid(args.get("parent_area_id")),
+    )
+    return {"id": str(area["id"]), "name": area["name"]}
+
+
+def update_area(session, args):
+    changes = {key: args[key] for key in ("name", "description") if key in args}
+    area = _core(session).update_area(UUID(args["area_id"]), changes, "edited from dashboard")
+    return {"id": str(area["id"]), "name": area["name"]}
+
+
+def archive_area(session, args):
+    _core(session).archive_area(UUID(args["area_id"]), "archived from dashboard")
+    return {"id": args["area_id"]}
+
+
+def _triage(session):
+    return TriageService(TriageRepository(session), actor=ACTOR, knowledge=_knowledge(session))
+
+
+def approve_proposal(session, args):
+    overrides = {
+        key: args.get(key) for key in ("action", "title", "area_id") if args.get(key) is not None
+    }
+    result = _triage(session).approve(UUID(args["proposal_id"]), overrides)
+    return {"action": result["action"], "result_entity_id": result["result_entity_id"]}
+
+
+def reject_proposal(session, args):
+    _triage(session).reject(UUID(args["proposal_id"]), args.get("reason") or None)
+    return {"id": args["proposal_id"]}
+
+
+def _memories(session):
+    return MemoryService(CoreRepository(session), actor=ACTOR)
+
+
+def add_memory(session, args):
+    memory = _memories(session).add(
+        args["title"],
+        args["when"],
+        description=args.get("description") or None,
+        people=[p for p in args.get("people") or [] if p],
+        tags=[t.strip() for t in args.get("tags") or [] if t and t.strip()],
+        starred=bool(args.get("starred")),
+    )
+    return {"id": str(memory["id"])}
+
+
+def update_memory(session, args):
+    changes = {
+        key: args[key]
+        for key in ("title", "description", "date", "starred", "status", "tags", "people")
+        if key in args and args[key] is not None
+    }
+    memory = _memories(session).update(UUID(args["memory_id"]), changes)
+    return {"id": str(memory["id"]), "status": memory["status"], "starred": memory["starred"]}
+
+
+def set_memories_status(session, args):
+    """Keep or dismiss a page of suggestions in one transaction."""
+    service = _memories(session)
+    ids = [UUID(i) for i in args.get("memory_ids") or []][:100]
+    for memory_id in ids:
+        service.update(memory_id, {"status": args["status"]})
+    return {"updated": len(ids)}
+
+
+def memories_on_this_day(session, args):
+    from personal_assistant_api.calendar_service import owner_zone
+
+    today = datetime.now(owner_zone()).date()
+    return {"date": today, "memories": _memories(session).on_this_day(today)}
+
+
+def create_project(session, args):
+    project = _core(session).create_project(
+        args["title"],
+        UUID(args["area_id"]) if args.get("area_id") else None,
+        args.get("description") or None,
+        Scope.PERSONAL,
+    )
+    return {"id": str(project["id"]), "title": project["title"]}
+
+
+def add_dependency(session, args):
+    _core(session).add_dependency(UUID(args["task_id"]), UUID(args["depends_on_task_id"]))
+    return {"task_id": args["task_id"], "depends_on_task_id": args["depends_on_task_id"]}
+
+
+def import_mem(session, args):
+    """Import a Mem export from a path relative to the configured server import root."""
+    import os
+    from pathlib import Path
+
+    from personal_assistant_api.ingestion_service import IngestionRepository, IngestionService
+    from personal_assistant_api.mem_export import MemExportReader
+
+    root_value = os.environ.get("MEM_IMPORT_ROOT")
+    if not root_value:
+        raise RuntimeError("Mem import root is not configured on the api service")
+    requested = Path(args["source_path"])
+    if requested.is_absolute() or ".." in requested.parts:
+        raise ValueError("Mem export path must be relative and inside the import root")
+    root = Path(root_value).resolve()
+    source_path = (root / requested).resolve()
+    if not str(source_path).startswith(str(root)):
+        raise ValueError("Mem export path is outside the configured import root")
+    if not source_path.exists():
+        raise FileNotFoundError(f"no Mem export at {requested}")
+
+    notes = MemExportReader().read(source_path)
+    service = IngestionService(IngestionRepository(session), actor=ACTOR)
+    run = service.import_mem_notes(source_path, notes, Scope.PERSONAL)
+    return {
+        key: run.get(key)
+        for key in ("status", "items_seen", "items_created", "items_updated",
+                    "items_skipped", "items_failed")
+    }
+
+
+def create_person(session, args):
+    from personal_assistant_api.core import RelationshipKind
+
+    person = _core(session).create_person(
+        args["display_name"],
+        RelationshipKind(args.get("relationship_kind") or "PERSONAL"),
+        Scope.PERSONAL,
+        organization=args.get("organization") or None,
+        job_title=args.get("job_title") or None,
+        email=args.get("email") or None,
+        phone=args.get("phone") or None,
+        notes=args.get("notes") or None,
+    )
+    aliases = [a for a in args.get("aliases") or [] if a and a.strip()]
+    if aliases:
+        dossiers = _dossiers(session)
+        dossiers.set_aliases(person["id"], [*default_aliases(person["display_name"]), *aliases])
+    return {"id": str(person["id"]), "display_name": person["display_name"]}
+
+
+def _dossiers(session, with_model=False):
+    chat_model = None
+    if with_model:
+        import os
+
+        from personal_assistant_api.llm import chat_model_from_environment
+        from personal_assistant_api.llm_log import database_recorder
+
+        chat_model = chat_model_from_environment(os.environ, database_recorder())
+    return PersonDossierService(session, ACTOR, chat_model)
+
+
+def person_dossier(session, args):
+    return _dossiers(session).dossier(UUID(args["person_id"]))
+
+
+def person_brief(session, args):
+    return _dossiers(session, with_model=True).generate_brief(UUID(args["person_id"]))
+
+
+def set_person_aliases(session, args):
+    person = _dossiers(session).set_aliases(UUID(args["person_id"]), args.get("aliases") or [])
+    return {"id": str(person["id"])}
+
+
+def add_person_alias(session, args):
+    _dossiers(session).add_alias(UUID(args["person_id"]), args["alias"])
+    return {"id": args["person_id"]}
+
+
+def people_suggestions(session, args):
+    return {"suggestions": _dossiers(session).suggestions(int(args.get("limit", 15)))}
+
+
+def ignore_person_suggestion(session, args):
+    return {"ignored": _dossiers(session).ignore_suggestion(args["name"])}
+
+
+def update_person(session, args):
+    changes = {
+        key: value
+        for key, value in args.items()
+        if key
+        in {
+            "display_name",
+            "organization",
+            "job_title",
+            "relationship_kind",
+            "email",
+            "phone",
+            "notes",
+        }
+        and value is not None
+    }
+    person = _core(session).update_person(
+        UUID(args["person_id"]), changes, args.get("reason") or "edited from dashboard"
+    )
+    return {"id": str(person["id"]), "display_name": person["display_name"]}
+
+
+def archive_person(session, args):
+    person = _core(session).archive_person(
+        UUID(args["person_id"]), args.get("reason") or "archived from dashboard"
+    )
+    return {"id": str(person["id"])}
+
+
+def set_flight_not_flown(session, args):
+    flight = TravelService(session).set_not_flown(
+        UUID(args["flight_id"]), bool(args["not_flown"]), ACTOR
+    )
+    return {"id": flight["id"], "not_flown": flight["not_flown"]}
+
+
+def archive_task(session, args):
+    task = _core(session).archive_task(
+        UUID(args["task_id"]), args.get("reason") or "deleted from dashboard"
+    )
+    return {"id": str(task["id"])}
+
+
+def set_task_people(session, args):
+    ids = _core(session).set_task_people(
+        UUID(args["task_id"]), [UUID(p) for p in args.get("person_ids") or [] if p]
+    )
+    return {"task_id": args["task_id"], "person_ids": [str(p) for p in ids]}
+
+
+def set_project_people(session, args):
+    ids = _core(session).set_project_people(
+        UUID(args["project_id"]), [UUID(p) for p in args.get("person_ids") or [] if p]
+    )
+    return {"project_id": args["project_id"], "person_ids": [str(p) for p in ids]}
+
+
+def grooming_decide(session, args):
+    """Review-tab Grooming decision: merge (into a chosen tag), keep both, or dismiss."""
+    from personal_assistant_api.grooming import decide
+
+    decision = str(args.get("decision") or "")
+    into = args.get("into")
+    return decide(
+        session,
+        str(_parse_uuid(args.get("suggestion_id"))),
+        decision,
+        into=str(into) if into else None,
+        actor=(ACTOR.actor_type, ACTOR.actor_id),
+    )
+
+
+OPS = {
+    "create_task": create_task,
+    "quick_add": quick_add,
+    "complete_task": complete_task,
+    "update_task": update_task,
+    "capture": capture,
+    "convert_inbox": convert_inbox,
+    "process_inbox": process_inbox,
+    "create_note": create_note,
+    "update_note": update_note,
+    "set_note_tags": set_note_tags,
+    "search_knowledge": search_knowledge,
+    "recommend": recommend,
+    "index_note": index_note,
+    "create_area": create_area,
+    "update_area": update_area,
+    "archive_area": archive_area,
+    "approve_proposal": approve_proposal,
+    "reject_proposal": reject_proposal,
+    "add_memory": add_memory,
+    "update_memory": update_memory,
+    "set_memories_status": set_memories_status,
+    "memories_on_this_day": memories_on_this_day,
+    "create_project": create_project,
+    "add_dependency": add_dependency,
+    "import_mem": import_mem,
+    "create_person": create_person,
+    "update_person": update_person,
+    "archive_person": archive_person,
+    "person_dossier": person_dossier,
+    "person_brief": person_brief,
+    "set_person_aliases": set_person_aliases,
+    "add_person_alias": add_person_alias,
+    "people_suggestions": people_suggestions,
+    "ignore_person_suggestion": ignore_person_suggestion,
+    "archive_task": archive_task,
+    "set_flight_not_flown": set_flight_not_flown,
+    "set_task_people": set_task_people,
+    "set_project_people": set_project_people,
+    "note_pdf": note_pdf,
+    "note_opened": note_opened,
+    "daily": daily,
+    "system_alerts": system_alerts,
+    "grooming_decide": grooming_decide,
+}
+
+REPLY_MARK = "@@harness-reply@@ "
+
+
+def run(command):
+    """Execute one command in its own session; returns the reply dict."""
+    op = command.get("op")
+    if op not in OPS:
+        return {"ok": False, "error": f"unknown op: {op}"}
+    session = session_factory()()
+    try:
+        payload = OPS[op](session, command.get("args") or {})
+        session.commit()
+        return {"ok": True, "result": payload}
+    except Exception as error:  # surfaced to the dashboard, not swallowed
+        session.rollback()
+        return {"ok": False, "error": f"{type(error).__name__}: {error}"}
+    finally:
+        session.close()
+
+
+if __name__ == "__main__" and "--serve" in sys.argv:
+    # Long-lived mode: one JSON command per stdin line, one marked reply line each. Importing
+    # the application costs ~2.5 s, so the dashboard keeps one of these warm instead of
+    # starting Python per click. The marker keeps stray prints from being read as a reply.
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            reply = run(json.loads(line))
+        except Exception as error:  # a malformed line must not kill the worker
+            reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        sys.stdout.write(REPLY_MARK + json.dumps(reply, default=str) + "\n")
+        sys.stdout.flush()
+elif __name__ == "__main__":
+    reply = run(json.loads(sys.stdin.read()))
+    print(json.dumps(reply, default=str))
+    if not reply.get("ok"):
+        raise SystemExit(1)

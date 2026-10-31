@@ -1,0 +1,184 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-assistant}
+      POSTGRES_USER: ${POSTGRES_USER:-assistant}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks: [internal]
+
+  neo4j:
+    image: neo4j:5.26.0-community
+    environment:
+      NEO4J_AUTH: ${NEO4J_AUTH:?Set NEO4J_AUTH in .env}
+      # The graph is small (thousands of edges); the JVM defaults took ~500 MB on a 4 GB host.
+      NEO4J_server_memory_heap_initial__size: ${NEO4J_HEAP_INITIAL:-256m}
+      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP_MAX:-384m}
+      NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE:-128m}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - neo4j-data:/data
+      - neo4j-logs:/logs
+    networks: [internal]
+
+  api:
+    # One image for every Python service; the others reuse it instead of building their own copy.
+    image: personal-assistant-design-python:latest
+    build:
+      context: ./apps/api
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assistant}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-assistant}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CAPTURE_TOKEN: ${CAPTURE_TOKEN:-}
+      AGENT_RUNNER_TOKEN: ${AGENT_RUNNER_TOKEN:-}
+      # Beszel machine alerts -> /capture/alert; urgent ones push to ntfy straight away.
+      ALERT_TOKEN: ${ALERT_TOKEN:-}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      PROPOSAL_ACTION_BASE_URL: ${PROPOSAL_ACTION_BASE_URL:-}
+      PROPOSAL_ACTION_SECRET: ${PROPOSAL_ACTION_SECRET:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      EMAIL_CAPTURE_ADDRESS: ${EMAIL_CAPTURE_ADDRESS:-}
+      EMAIL_CAPTURE_APP_PASSWORD: ${EMAIL_CAPTURE_APP_PASSWORD:-}
+      EMAIL_DIGEST_TO: ${EMAIL_DIGEST_TO:-}
+      EMAIL_CAPTURE_SMTP_HOST: ${EMAIL_CAPTURE_SMTP_HOST:-smtp.gmail.com}
+      EMAIL_CAPTURE_SMTP_PORT: ${EMAIL_CAPTURE_SMTP_PORT:-465}
+      CAPTURE_S3_BUCKET: ${CAPTURE_S3_BUCKET:-}
+      CAPTURE_S3_REGION: ${CAPTURE_S3_REGION:-}
+      CAPTURE_S3_PREFIX: ${CAPTURE_S3_PREFIX:-captures/}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_AUTH: ${NEO4J_AUTH:?Set NEO4J_AUTH in .env}
+      MEM_IMPORT_ROOT: /imports
+      DEPLOYMENT_ENV: development
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:15173}
+      SESSION_COOKIE_SECURE: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ${MEM_IMPORT_HOST_PATH:-./var/imports}:/imports:ro
+    ports:
+      - "${API_PORT:-18000}:8000"
+    networks: [internal]
+
+  worker:
+    image: personal-assistant-design-python:latest
+    pull_policy: never
+    command: ["uv", "run", "--no-sync", "python", "-m", "personal_assistant_api.graph_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assistant}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-assistant}
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_AUTH: ${NEO4J_AUTH:?Set NEO4J_AUTH in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [internal]
+
+  embedder:
+    image: personal-assistant-design-python:latest
+    pull_policy: never
+    command: ["uv", "run", "--no-sync", "python", "-m", "personal_assistant_api.embedding_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assistant}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-assistant}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [internal]
+
+  capture-worker:
+    image: personal-assistant-design-python:latest
+    pull_policy: never
+    command: ["uv", "run", "--no-sync", "python", "-m", "personal_assistant_api.capture_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assistant}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-assistant}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      CAPTURE_MODELS: ${CAPTURE_MODELS:-}
+      OWNER_TIMEZONE: ${OWNER_TIMEZONE:-America/Chicago}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ESCALATION_MODELS: ${ESCALATION_MODELS:-}
+      TRANSCRIBE_MODEL: ${TRANSCRIBE_MODEL:-gpt-4o-mini-transcribe}
+      KNOWLEDGE_BACKFILLS: ${KNOWLEDGE_BACKFILLS:-on}
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      PROPOSAL_ACTION_BASE_URL: ${PROPOSAL_ACTION_BASE_URL:-}
+      PROPOSAL_ACTION_SECRET: ${PROPOSAL_ACTION_SECRET:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_CAPTURE_CHANNEL_ID: ${DISCORD_CAPTURE_CHANNEL_ID:-}
+      DISCORD_CAPTURE_AUTHOR_IDS: ${DISCORD_CAPTURE_AUTHOR_IDS:-}
+      EMAIL_CAPTURE_ADDRESS: ${EMAIL_CAPTURE_ADDRESS:-}
+      EMAIL_CAPTURE_APP_PASSWORD: ${EMAIL_CAPTURE_APP_PASSWORD:-}
+      EMAIL_CAPTURE_ALLOWED_SENDERS: ${EMAIL_CAPTURE_ALLOWED_SENDERS:-}
+      EMAIL_CAPTURE_IMAP_HOST: ${EMAIL_CAPTURE_IMAP_HOST:-imap.gmail.com}
+      EMAIL_CAPTURE_AUTHSERV_ID: ${EMAIL_CAPTURE_AUTHSERV_ID:-}
+      EMAIL_CAPTURE_GMAIL_LABEL: ${EMAIL_CAPTURE_GMAIL_LABEL:-Metis}
+      EMAIL_DIGEST_TO: ${EMAIL_DIGEST_TO:-}
+      CAPTURE_S3_BUCKET: ${CAPTURE_S3_BUCKET:-}
+      CAPTURE_S3_REGION: ${CAPTURE_S3_REGION:-}
+      CAPTURE_S3_PREFIX: ${CAPTURE_S3_PREFIX:-captures/}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [internal]
+
+  mcp:
+    image: personal-assistant-design-python:latest
+    pull_policy: never
+    command: ["uv", "run", "--no-sync", "python", "-m", "personal_assistant_api.mcp_server"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-assistant}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-assistant}
+      HERMES_MCP_ACTOR_ID: ${HERMES_MCP_ACTOR_ID:-assistant-mcp}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_AUTH: ${NEO4J_AUTH:?Set NEO4J_AUTH in .env}
+      OWNER_TIMEZONE: ${OWNER_TIMEZONE:-America/Chicago}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EMAIL_READ_ACCOUNTS: ${EMAIL_READ_ACCOUNTS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stdin_open: true
+    tty: false
+    profiles: ["mcp"]
+    networks: [internal]
+
+  web:
+    # Retired by ADR-010; opt in with `--profile web` for local UI work only.
+    profiles: ["web"]
+    build:
+      context: ./apps/web
+    environment:
+      VITE_API_PROXY_TARGET: http://api:8000
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - "${WEB_PORT:-15173}:5173"
+    networks: [internal]
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  neo4j-data:
+  neo4j-logs:

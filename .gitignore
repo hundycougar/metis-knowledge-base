@@ -1,0 +1,48 @@
+# Secrets / env (only *.example files are committed)
+.env
+.env.*
+*.env
+!*.env.example
+!.env.example
+!env.*.example
+secrets/
+*.pem
+*.key
+google_token.json
+google_client_secret.json
+auth.json
+
+# Data, dumps, backups, logs
+backups/
+logs/
+*.log
+*.dump
+*.pgdump
+*.sql.gz
+*.db
+*.db-shm
+*.db-wal
+var/
+dumps/
+rollback/
+review/
+grooming-*/out/
+*.csv
+
+# Local backup copies of live files
+*.pre-*
+*.phaseA-*
+*.bak*
+*.DISABLED*
+
+# Build / tool caches
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist-ssr/
+apps/web/dist/
+.DS_Store

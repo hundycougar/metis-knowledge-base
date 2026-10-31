@@ -1,0 +1,374 @@
+# Domain Data Model
+
+## Entity Registry
+
+Every first-class domain object receives a canonical entity ID.
+
+```text
+Entity
+├── Area
+├── Project
+├── Task
+├── Goal
+├── Person
+├── Decision
+├── Document
+├── LearningTopic
+├── LearningConcept
+├── InboxItem
+└── future entity types
+```
+
+The entity registry enables generic tagging, relationships, provenance and audit references.
+
+## Scope
+
+All entities support a scope:
+
+- `PERSONAL`
+- `WORK`
+- `SHARED`
+
+Do not infer that SHARED means publicly shareable. It means the entity crosses the user's internal personal/work organization boundary.
+
+Future provider-policy rules may use scope.
+
+## Area
+
+An Area is an ongoing responsibility.
+
+Examples:
+
+- Work
+- Personal
+- Home
+- Learning
+- Finances
+
+Fields:
+
+- entity ID
+- name
+- description
+- status
+- sort order
+
+## Project
+
+A Project has an outcome and can complete.
+
+Fields:
+
+- entity ID
+- area
+- parent project
+- title
+- description
+- desired outcome
+- success criteria
+- status
+- priority
+- start date
+- target date
+- summary
+
+Statuses:
+
+- PLANNING
+- ACTIVE
+- WAITING
+- ON_HOLD
+- COMPLETED
+- CANCELLED
+
+## Task
+
+Fields:
+
+- entity ID
+- area/project/parent task
+- title
+- description
+- status
+- start-after
+- due-at
+- scheduled-at
+- estimated/actual minutes
+- importance
+- urgency
+- manual priority
+- energy requirement
+- context
+- location
+- device
+- waiting-for person
+- recurrence
+- source
+- metadata
+
+Statuses:
+
+- INBOX
+- READY
+- ACTIVE
+- WAITING
+- BLOCKED
+- SCHEDULED
+- SOMEDAY
+- DONE
+- CANCELLED
+
+Energy:
+
+- LOW
+- MEDIUM
+- HIGH
+- DEEP_WORK
+
+Task dependencies are explicit edges in the relational model.
+
+## Goal
+
+A Goal is a desired state or direction rather than a concrete work package.
+
+Fields:
+
+- entity ID
+- area
+- parent goal
+- title
+- description
+- status
+- horizon
+- target date
+- metric
+- progress
+
+Projects may advance goals through explicit relationships.
+
+## Person
+
+Fields:
+
+- entity ID
+- display name
+- relationship kind (`PERSONAL` or `BUSINESS`; a business person names an organization)
+- organization
+- job title
+- email/phone where appropriate
+- notes
+- metadata
+
+Implemented in revision `0011_people_relationships` as the `people` table (a child of
+`entities`) plus two association tables and one pointer: `task_people` and
+`project_people` record collaborators, and `tasks.waiting_for_person_id` names the single
+person a task is blocked on. Association and blocking are kept distinct: a person's
+context view lists "tasks they are on" and "tasks waiting on them" separately.
+
+Future integrations may link an internal Person to external contacts.
+
+## Decision
+
+Decisions are first-class because remembering *why* matters.
+
+Fields:
+
+- entity ID
+- project/area
+- title
+- decision
+- rationale
+- date
+- status
+- supersedes decision
+
+Knowledge documents may support or contradict decisions.
+
+## Knowledge Document
+
+Fields:
+
+- entity ID
+- title
+- document type
+- Markdown
+- normalized text
+- summary
+- source item
+- author
+- original creation time
+- capture/import time
+- content hash
+- language
+- processing state
+- metadata
+
+Document types include:
+
+- NOTE
+- ARTICLE
+- WEBPAGE
+- PDF
+- TRANSCRIPT
+- MEETING
+- RESEARCH
+- EMAIL
+- CODE
+- REFERENCE
+- CHAT
+
+## Source Item
+
+Represents the original identity/provenance of imported content.
+
+Fields:
+
+- source system
+- external ID
+- source URL
+- source timestamps
+- checksum
+- raw metadata
+- raw S3 object key
+
+A unique `(source_system, external_id)` constraint enables idempotent imports.
+
+## Knowledge Chunk
+
+A document is split into retrieval chunks.
+
+Fields:
+
+- document ID
+- chunk index
+- heading/path
+- text
+- token count
+- offsets
+- metadata
+
+## Embedding
+
+Fields:
+
+- chunk ID
+- embedding model
+- vector
+- creation time
+
+Allow more than one model during migrations.
+
+## Inbox Item
+
+Raw capture before final classification.
+
+Fields:
+
+- text/source
+- capture type
+- status
+- suggested entity type
+- confidence
+- eventual entity ID
+
+Never discard an item because classification is uncertain.
+
+## Learning
+
+Learning topics contain concepts.
+
+Track:
+
+- mastery estimate;
+- last review;
+- next review;
+- learning events;
+- associated documents and exercises.
+
+## Generic Entity Relationships
+
+Relational table:
+
+- from entity
+- to entity
+- relationship type
+- confidence
+- verification state
+- created by
+- source/evidence
+- metadata
+
+This table is the canonical relationship record used to populate Neo4j.
+
+## Memory
+
+Something that happened in James's life or work, placed on his timeline (migration 0023,
+`memory_service.py`). A memory is an entity, so it has scope, tags, audit and archive like everything
+else.
+
+- `title`, `description`, `occurred_on` (first day of the period), `occurred_until`, and
+  `date_precision` DAY | MONTH | YEAR, so fuzzy dates like "summer 2019" are allowed.
+- `status` SUGGESTED | CONFIRMED | DISMISSED, plus `starred` (a highlight). Starring a
+  suggestion confirms it. Dismissed memories stay stored so they are never re-suggested, and
+  they become negative examples for the miner.
+- `origin` OWNER (via `assistant.memory.add`) | STAR_LINE (a ⭐ line in a Daily View note) | AI
+  (the nightly `memory_miner`). AI memories record `model`, `confidence`, `prompt_version`,
+  `evidence` and `source_entity_id` (provenance).
+- `memory_people` links memories to existing people (never auto-created).
+  `memory_mined_sources` is the miner's resumable ledger, one row per source entity per content
+  hash.
+- The timeline (`assistant.memory.timeline`) merges memories with Daily View notes, real
+  meetings (`calendar_events` minus noise) and completed tasks.
+
+## Daily View day (ADR-013)
+
+From 2026-10-07 a day of the Daily View is:
+
+- one DAILY knowledge document (`metadata.daily_date`) whose Markdown is only James's notes
+  (`# Notes — <date>`), with `metadata.layout = v2`, `metadata.priorities` (the morning snapshot:
+  id, title, due, importance, urgency) and `snapshot_at`;
+- one MEETING knowledge document per meeting per day, titled `<meeting> — YYYY-MM-DD`, metadata
+  `daily_date`, `meeting_key` (normalized title), `meeting_title`, `manual`, `is_work`, optional
+  `time`, `who`, `attended`;
+- everything else is read live (calendar_events, nudges, memories, the stored AI digest).
+
+Days before 2026-10-07 are a single Markdown document in the old section layout (read-only).
+
+## Nudges
+
+Every proactive message (migrations 0030-0032, `nudges.py`): `feature`, `dedupe_key`,
+`content_hash`, `title`, `body`, `scope`, `urgent`, `phone` (false = Discord only, not counted
+against the daily budget), `deliver_after` (scheduled), `status` QUEUED | SENT | SUPPRESSED |
+EXPIRED, and James's `feedback` USEFUL | NOT_USEFUL | MUTED. `nudge_features` holds per-feature
+mutes. The weekly report reads feedback per feature.
+
+## Decision review
+
+`decision_reviews` (migration 0032) closes the loop on DECISION knowledge items: optional
+`expected_outcome`, `confidence`, `review_on`, then `verdict` BETTER | AS_EXPECTED | WORSE | UNCLEAR
+and `outcome`, written only from James's answers (`assistant.decision.review`).
+
+## Knowledge access
+
+`knowledge_access` (migration 0030) records when James last opened a document, per surface
+(dashboard, portal, mcp), so surfacing can rank relevant-but-forgotten notes.
+
+## Tags
+
+Tags are generic and attach to any entity.
+
+Tags supplement relationships; they do not replace explicit structured fields such as project membership.
+
+## Audit
+
+All important mutations should be attributable to:
+
+- user;
+- system;
+- Hermes agent;
+- subagent;
+- import process.
+
+Store before/after state for material changes where practical.
+
+See `schema/001_initial_schema.sql` for the initial implementation reference.

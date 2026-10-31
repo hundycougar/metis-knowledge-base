@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_DB: assistant
+          POSTGRES_USER: assistant
+          POSTGRES_PASSWORD: test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U assistant -d assistant"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install API dependencies
+        working-directory: apps/api
+        run: uv sync --all-groups --frozen
+      - name: Lint API
+        working-directory: apps/api
+        run: uv run ruff check .
+      - name: Smoke-test migrations
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql+psycopg://assistant:test-password@localhost:5432/assistant
+        run: uv run alembic upgrade head
+      - name: Test API
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql+psycopg://assistant:test-password@localhost:5432/assistant
+        run: uv run pytest
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.7.0"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci
+      - name: Lint web
+        working-directory: apps/web
+        run: npm run lint
+      - name: Typecheck web
+        working-directory: apps/web
+        run: npm run typecheck
+      - name: Test web
+        working-directory: apps/web
+        run: npm test
+      - name: Build web
+        working-directory: apps/web
+        run: npm run build
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        env:
+          POSTGRES_PASSWORD: test-password
+          NEO4J_AUTH: neo4j/test-password
+        run: docker compose config --quiet
+      - name: Build application images
+        env:
+          POSTGRES_PASSWORD: test-password
+          NEO4J_AUTH: neo4j/test-password
+        run: docker compose build api web
