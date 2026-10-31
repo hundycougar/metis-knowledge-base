@@ -2,7 +2,7 @@
 /* ================= terminal ================= */
 const CMDS=['help','search','open','new','tags','tag','today','tasks','inbox','map','groom','jobs','refresh','classic','clear','theme','retro','whoami','date','history','exit'];
 const TASK_VIEWS=['open','today','upcoming','waiting','next','someday','done'];
-const HELP=[['help','show this help'],['search <query>','hybrid knowledge search + matching tasks, people, tags'],['open <id|name|app>','open an item (or app) in its own window'],['new task <title>','create a task (same as classic New task; asks y to confirm)'],['new note <title> [-- text]','create a note (same as classic New note; asks y to confirm)'],['tags [filter]','most-used tags (optionally filtered)'],['tag <name>','items with a tag'],['today','daily view: meetings, priorities, tasks due'],['tasks [view]','tasks: open|today|upcoming|waiting|next|someday|done'],['inbox','captures + triage proposals awaiting review'],['map <topic>','open the mind map centered on a topic, #tag or id'],['groom','pending grooming suggestions'],['jobs','background job status (cron runs, agent jobs, alerts)'],['refresh','reload data in all windows'],['classic','back to the classic interface'],['theme <hub|graphite|ember>','switch color theme'],['retro [on|off]','old-school scanline mode'],['history','command history'],['clear','clear the screen  (Ctrl+L)']];
+const HELP=[['help','show this help'],['search <query>','hybrid knowledge search + matching tasks, people, tags'],['open <id|name|app>','open an item (or app) in its own window'],['new task <title>','create a task (same as classic New task; asks y to confirm)'],['new note <title> [-- text]','create a note (same as classic New note; asks y to confirm)'],['tags [filter]','most-used tags (optionally filtered)'],['tag <name>','items with a tag'],['today [YYYY-MM-DD|yesterday]','daily view: meetings, priorities, tasks due (or another day)'],['tasks [view]','tasks: open|today|upcoming|waiting|next|someday|done'],['inbox','captures + triage proposals awaiting review'],['map <topic>','open the mind map centered on a topic, #tag or id'],['groom','pending grooming suggestions'],['jobs','background job status (cron runs, agent jobs, alerts)'],['refresh','reload data in all windows'],['classic','back to the classic interface'],['theme <hub|graphite|ember>','switch color theme'],['retro [on|off]','old-school scanline mode'],['history','command history'],['clear','clear the screen  (Ctrl+L)']];
 const HKEY='metis.desktop.termhist.v1';
 let THIST=[],TPEND=null;try{THIST=JSON.parse(localStorage.getItem(HKEY)||'[]');}catch(e){}
 const pad=(s,n)=>s+' '.repeat(Math.max(1,n-s.length));
@@ -27,6 +27,7 @@ function buildTerminal(body,w){
   ['input','select','keyup','click'].forEach(ev=>inp.addEventListener(ev,render));
   root.addEventListener('click',e=>{
     const o=e.target.closest('[data-open]');if(o){run('open '+o.dataset.open,true);return;}
+    const td=e.target.closest('[data-todayday]');if(td){const w=openWin('today');if(w&&w.api&&w.api.goDay)w.api.goDay(td.dataset.todayday);return;}
     const r=e.target.closest('[data-run]');if(r){run(r.dataset.run,true);}
   });
   print(`<span class="banner">◆ <b>Metis shell</b> <span class="muted">· personal ops console</span> <span class="beta">beta</span></span>`);
@@ -143,6 +144,17 @@ function buildTerminal(body,w){
       print(`<span class="t-tag">#${esc(t)}</span> <span class="muted">· ${g.total} items (${Object.entries(g.by_type||{}).map(([k,v])=>v+' '+(TYPE_PLURAL[SERVER_TYPE[k]]||k)).join(', ')})${g.truncated?' · showing '+nb.length:''}</span>  <span class="lnk" data-run="map #${esc(t)}">[map]</span>`);
       print(nb.map(n=>itemLine(n)).join('\n')||'<span class="faint">  (no items)</span>');return;}
     case 'today':{
+      const a=(arg||'').trim().toLowerCase(),T=todayISO();
+      const day=!a||a==='today'?T:a==='yesterday'?shiftDay(T,-1):a==='tomorrow'?shiftDay(T,1):/^[+-]\d{1,3}$/.test(a)?shiftDay(T,+a):a;
+      if(!DAY_RE.test(day)||isNaN(dayDate(day))){print('usage: today [YYYY-MM-DD|yesterday|tomorrow|-N]','err');return;}
+      if(day!==T){   // another day: read-only GET /daily?date= (no due-today list, that is only meaningful for today)
+        const d=await get('/daily?date='+enc(day));
+        print(`<span class="acc">${esc(fmtDate(dayDate(day)))}</span> <span class="faint">· ${d.exists?'daily record':'no daily record'}${d.legacy_markdown?' · pre-cutover':''}</span>${d.one_thing?`  <span class="muted">· one thing:</span> ${esc(trunc(d.one_thing,90))}`:''}  <span class="lnk" data-todayday="${esc(day)}">[open in Today]</span>`);
+        const mt=d.meetings||[];
+        print(mt.length?mt.map(m=>`  <span class="acc">${esc(pad(m.time||'—',13))}</span>${esc(trunc(m.title,80))}${m.is_work?'':' <span class="faint">(personal)</span>'}`).join('\n'):'  <span class="faint">no meetings recorded</span>');
+        const pr=d.priorities||[];print(pr.length?'<span class="muted">priorities:</span>\n'+pr.slice(0,8).map(p=>'  '+(p.done?'<span class="ok">✓</span>':'•')+' '+esc(trunc(p.title||p.text||p.label||'',90))+(p.when?' <span class="faint">'+esc(p.when)+'</span>':'')).join('\n'):'<span class="faint">no priorities snapshot</span>');
+        if(d.notes)print('<span class="muted">notes:</span>\n'+esc(trunc(d.notes,600)));
+        return;}
       const [d,tk]=await Promise.all([get('/daily'),loadTasks('view=today')]);await loadCounts().catch(()=>{});
       print(`<span class="acc">${esc(fmtDate())}</span>${d.one_thing?`  <span class="muted">· one thing:</span> ${esc(trunc(d.one_thing,90))}`:''}`);
       const mt=d.meetings||[];
