@@ -13,6 +13,7 @@
 # Rollback: change the tag below back to metis-ui-test:pwa-20261026 (or ce0b05fb) and rerun this script;
 #   restore plugin_api.py / dist/index.js from their .pre-attachments-20261026 copies.
 # 2026-10-31 phase 3 (desktop note editing): image metis-ui-test:notes-edit-20261031. Rollback: cp run-ui.sh.pre-notes-edit-20261031 run-ui.sh && bash run-ui.sh
+# 2026-10-31 (dailynote): image metis-ui-test:dailynote-20261031 = notes-edit image + "Your notes for today" box in the desktop Today window (GET /daily, PUT /daily/notes, POST /daily/refresh). Rollback: cp run-ui.sh.pre-dailynote-20261031 run-ui.sh && bash run-ui.sh
 set -e
 docker rm -f metis-ui-test >/dev/null 2>&1 || true
 docker run -d --name metis-ui-test --restart unless-stopped \
@@ -25,4 +26,4 @@ docker run -d --name metis-ui-test --restart unless-stopped \
   -v /home/box/metis/personal-assistant-design/var/imports:/imports:ro \
   -v /home/box/metis/logs/cron:/cronlogs:ro -e METIS_CRON_LOG_DIR=/cronlogs \
   -v /var/spool/cron/crontabs:/crontabs:ro -e METIS_CRONTAB=/crontabs/box \
-  metis-ui-test:notes-edit-20261031 uv run --no-sync python -m personal_assistant_api.metis_ui
+  metis-ui-test:dailynote-20261031 uv run --no-sync python -m personal_assistant_api.metis_ui

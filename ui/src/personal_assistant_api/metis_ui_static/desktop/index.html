@@ -489,6 +489,13 @@ select.in{background:var(--win-solid)}
 .win.dirty .ttl::before{content:'● ';color:var(--warn)}
 body.mobile .nedit[data-mode="split"] .npanes{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
 .nedit [hidden]{display:none!important}
+.today .tdN{margin-top:4px}
+.today .tdN .sec .faint{font-weight:400;text-transform:none;letter-spacing:0;margin-left:6px}
+.today .tdN .ndirty{margin-left:8px;color:var(--warn);font-weight:500;text-transform:none;letter-spacing:0}
+.today .tdN .dnta{width:100%;box-sizing:border-box;min-height:120px;font:13px/1.5 var(--mono)}
+.today .tdN .acts{display:flex;align-items:center;gap:8px;margin-top:6px}
+.today .tdN .nbanner{margin:0 0 6px;padding:6px 10px;border-radius:8px;border:1px solid var(--warn);color:var(--text);font-size:12px}
+.today .tdN [hidden]{display:none!important}
 </style>
 </head>
 <body data-theme="hub">
@@ -1867,7 +1874,8 @@ function onBus(names,fn){names.forEach(n=>bus.addEventListener(n,fn));return()=>
 
 /* ================= today ================= */
 function buildToday(body){
-  const root=h(`<div class="scroll pad today">${loadingHTML}</div>`);body.appendChild(root);wireTasks(root);
+  const root=h(`<div class="scroll pad today"><div class="tdA">${loadingHTML}</div><div class="tdN" hidden></div><div class="tdB"></div></div>`);body.appendChild(root);wireTasks(root);
+  const A=$('.tdA',root),B=$('.tdB',root),dn=dailyNotes($('.tdN',root));
   let busy=false;
   const draw=async()=>{
     if(busy)return;busy=true;
@@ -1876,22 +1884,94 @@ function buildToday(body){
       await loadCounts().catch(()=>{});
       const c=COUNTS||{},r=REVIEW||{},mt=d.meetings||[],pr=d.priorities||[],otd=d.on_this_day||[];
       const nowHM=new Date().toLocaleTimeString('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit'});
-      root.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${wx&&wx.available?wxLine(wx):'<span class="faint" title="'+esc(wx&&wx.reason||'weather unavailable')+'">weather unavailable</span>'} · <span class="faint">${esc(fmtClock())} CT</span></div>${d.one_thing?`<div class="wx">one thing: ${esc(trunc(pick(d.one_thing),120))}</div>`:''}</div></div>
-       <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const past=hm&&hm<nowHM;return `<div class="ev${past?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:'<div class="faint">no meetings today</div>'}
-       ${pr.length?`<h3 class="sec">Priorities</h3><div class="rows">${pr.slice(0,8).map(p=>`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
+      dn.load(d);
+      A.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${wx&&wx.available?wxLine(wx):'<span class="faint" title="'+esc(wx&&wx.reason||'weather unavailable')+'">weather unavailable</span>'} · <span class="faint">${esc(fmtClock())} CT</span></div>${d.one_thing?`<div class="wx">one thing: ${esc(trunc(pick(d.one_thing),120))}</div>`:''}</div></div>
+       <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const past=hm&&hm<nowHM;return `<div class="ev${past?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:'<div class="faint">no meetings today</div>'}`;
+      B.innerHTML=`${pr.length?`<h3 class="sec">Priorities</h3><div class="rows">${pr.slice(0,8).map(p=>`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
        <h3 class="sec">Due today · ${tk.length}</h3><div class="rows">${tk.slice(0,12).map(t=>taskRow(t)).join('')||'<div class="faint">nothing due today</div>'}</div>
        ${tk.length>12?`<div class="faint" style="margin-top:4px"><span class="lnk" data-openapp="tasks">${tk.length-12} more in Tasks →</span></div>`:''}
        <h3 class="sec">At a glance</h3><div class="muted">${c.open_tasks??'?'} open tasks · ${c.waiting??0} waiting · <span class="lnk" data-openapp="inbox">${(c.inbox||0)+(r.proposals||0)} to triage</span> · <span class="lnk" data-openapp="grooming">${r.grooming||0} grooming</span> · ${c.documents??'?'} notes · ${c.tags??'?'} tags</div>
        ${otd.length?`<h3 class="sec">On this day</h3><div class="rows">${otd.slice(0,6).map(o=>`<div class="row"><span class="tt"${o.id||o.document_id?` data-open="note:${esc(o.document_id||o.id)}"`:''}>${esc(trunc(pick(o),100))}</span><span class="due">${esc(o.year||o.date||'')}</span></div>`).join('')}</div>`:''}
        ${d.digest?`<details class="digest"><summary class="sec">Daily digest</summary><div class="doc">${md(String(d.digest))}</div></details>`:''}
        ${d.quiz&&d.quiz.question?`<details class="digest"><summary class="sec">Quiz</summary><p>${esc(d.quiz.question)}</p><details><summary class="faint">answer</summary><p>${esc(d.quiz.answer||'')}</p></details></details>`:''}`;
-    }catch(e){root.innerHTML=errHTML(e,true);}
+    }catch(e){A.innerHTML=errHTML(e,true);B.innerHTML='';}
     finally{busy=false;}
   };
   root.addEventListener('click',e=>{const a=e.target.closest('[data-openapp]');if(a)openWin(a.dataset.openapp);if(e.target.closest('[data-act="retry"]')){invalidate('daily');draw();}});
   draw();const t=setInterval(()=>{invalidate('daily','wx');draw();},300000);
   const un=onBus(['tasks','inbox','counts-changed','refresh'],draw);
-  return{destroy:()=>{un();clearInterval(t);}};
+  return{destroy:()=>{un();clearInterval(t);dn.destroy();},dirty:dn.dirty,flush:dn.flush};
+}
+
+/* Today window: "Your notes for today" — the classic Daily page's notes box (2026-10-31).
+   Reads come from GET /daily; saves use the classic endpoint PUT /daily/notes {date, notes} (harness op
+   daily notes_set -> DailyViewService.set_notes, audited). Before writing, the day is re-read: if the day's
+   record doesn't exist yet (before the 03:10 CT rollover) it is created first through the existing
+   POST /daily/refresh (same rollover as the cron job, so yesterday's open "- [ ]" items carry over), and if the
+   saved notes changed since they were loaded nothing is written: the saved text is put above the unsaved text
+   for review. The box is never re-rendered while it has unsaved edits; drafts survive reloads. */
+const DAILY_DRAFT='metis.desktop.dailydraft.';
+function dailyNotes(box){
+  let day=null,base='',busy=false,dead=false,lastDirty=false,dt=null;
+  const norm=s=>nlNorm(s).replace(/\s+$/,'').replace(/^\s*\n/,'');
+  box.innerHTML=`<h3 class="sec">Your notes for today <span class="faint dnday"></span><span class="ndirty" hidden>● unsaved</span></h3>
+    <div class="dnro faint" hidden></div>
+    <div class="dnedit"><div class="nbanner" hidden></div>
+    <textarea class="in dnta" rows="7" spellcheck="true" aria-label="Your notes for today (Markdown)" placeholder="Type here. Lines starting with - [ ] carry to tomorrow until checked."></textarea>
+    <div class="acts"><button class="btn pri" type="button" data-dn="save" disabled>save notes</button><button class="btn ghost" type="button" data-dn="revert" hidden>discard changes</button><span class="faint dnmsg" role="status"></span></div></div>`;
+  const ta=$('.dnta',box),ban=$('.nbanner',box),msg=$('.dnmsg',box),sv=$('[data-dn="save"]',box),rv=$('[data-dn="revert"]',box);
+  const dirty=()=>!dead&&day!==null&&!box.hidden&&!$('.dnedit',box).hidden&&norm(ta.value)!==norm(base);
+  const keepDraft=()=>{if(day===null)return;try{if(dirty())localStorage.setItem(DAILY_DRAFT+day,JSON.stringify({base,text:ta.value,at:Date.now()}));else localStorage.removeItem(DAILY_DRAFT+day);}catch(e){}};
+  const banner=t=>{ban.hidden=!t;ban.textContent=t||'';};
+  const changed=()=>{const d=dirty();$('.ndirty',box).hidden=!d;sv.disabled=busy||!d;rv.hidden=!d;
+    if(d!==lastDirty){lastDirty=d;const w=box.closest('.win');if(w)w.classList.toggle('dirty',d);}
+    clearTimeout(dt);dt=setTimeout(keepDraft,400);};
+  const fresh=dd=>get('/daily?date='+encodeURIComponent(dd));
+  function load(d){
+    if(dead||busy||!d||!d.date)return;
+    box.hidden=false;
+    if(!d.editable){
+      if(dirty())return;
+      day=d.date;$('.dnday',box).textContent='· '+d.date;$('.dnedit',box).hidden=true;const ro=$('.dnro',box);ro.hidden=false;
+      ro.textContent='Notes for '+d.date+' are not editable here (pre-cutover day) — open the classic Daily page.';return;}
+    $('.dnro',box).hidden=true;$('.dnedit',box).hidden=false;
+    const server=String(d.notes||'');
+    if(day===d.date){                       // same day: refresh the text only when nothing is unsaved
+      if(dirty()){if(norm(server)!==norm(base))banner('These notes were changed elsewhere since you started typing — saving will check and keep both.');return;}
+      if(norm(server)!==norm(base)){base=server;ta.value=server;}
+      changed();return;}
+    if(day!==null&&dirty()){banner('Still editing notes for '+day+' (the day has changed). Save or discard them to move to '+d.date+'.');return;}
+    day=d.date;base=server;ta.value=server;banner('');msg.textContent='';
+    $('.dnday',box).textContent='· '+d.date+(d.exists?'':' · not started yet');
+    let dr=null;try{dr=JSON.parse(localStorage.getItem(DAILY_DRAFT+day)||'null');}catch(e){}
+    if(dr&&typeof dr.text==='string'&&norm(dr.text)!==norm(server)){
+      ta.value=dr.text;base=typeof dr.base==='string'?dr.base:server;  // keep the draft's base so save detects changes made since
+      banner('Restored your unsaved notes from this device'+(norm(base)!==norm(server)?' (the saved notes have changed since — saving will check and keep both)':'')+'.');}
+    changed();
+  }
+  async function save(){
+    if(busy||!dirty())return;busy=true;sv.disabled=true;msg.textContent='saving…';
+    const dd=day,mine=nlNorm(ta.value);
+    try{
+      let f=await fresh(dd);
+      if(!f.editable)throw new Error('notes for '+dd+' are read-only here');
+      if(!f.exists){msg.textContent='starting the day…';await post('/daily/refresh',{date:dd});f=await fresh(dd);}
+      if(norm(f.notes||'')!==norm(base)){
+        const saved=nlNorm(f.notes||'').trim();
+        base=String(f.notes||'');ta.value=(saved?saved+'\n\n':'')+'----- your unsaved text below -----\n'+mine.trim()+'\n';
+        banner('Nothing was saved: the notes for '+dd+' changed since you loaded them (e.g. to-dos carried over at the morning rollover, or an edit elsewhere). The saved notes are shown first, your text below the divider — tidy up and save again.');
+        msg.textContent='';changed();return;}
+      await put('/daily/notes',{date:dd,notes:mine});
+      base=mine;banner('');msg.textContent='saved '+fmtClock();try{localStorage.removeItem(DAILY_DRAFT+dd);}catch(e){}
+      invalidate('daily');toast('Notes saved');
+    }catch(e){msg.textContent='';banner('Not saved: '+e.message+' — your text is still here.');}
+    finally{busy=false;changed();}
+  }
+  ta.addEventListener('input',changed);
+  ta.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();save();}});
+  sv.addEventListener('click',save);
+  rv.addEventListener('click',()=>{if(!confirm('Discard your unsaved notes?'))return;ta.value=base;banner('');try{localStorage.removeItem(DAILY_DRAFT+day);}catch(e){}changed();});
+  return{load,dirty,flush:()=>{clearTimeout(dt);keepDraft();},destroy:()=>{clearTimeout(dt);if(!dead){dead=true;try{if(day!==null)localStorage.removeItem(DAILY_DRAFT+day);}catch(e){}}}};
 }
 
 /* ================= inbox (triage proposals + captures; same endpoints as classic Review/Inbox) ================= */

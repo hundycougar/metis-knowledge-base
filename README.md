@@ -156,3 +156,17 @@ An alternate "hacker desktop" interface at `https://metis.tail8bf3d1.ts.net:8787
 - **Deploy**: build `ui/image/Dockerfile.desktop2-layer`, then run `ui/run-ui.sh`, which adds the
   `/var/spool/cron/crontabs:/crontabs:ro` mount. **Rollback**: restore `run-ui.sh.pre-desktop2-20261031` (image `desktop-20261031`) and rerun it.
 - **Tests**: `ro2.test.js` runs on read-only staging. `rw3.test.js` runs on the scratch DB and checks task edit, discard, file-as and terminal new.
+
+### Today window: daily notes (2026-10-31, image `metis-ui-test:dailynote-20261031`)
+
+With the remember-last-view login the desktop is the landing page, and its Today window had no
+notes box, so the classic Daily page's "Your notes for today" was unreachable there. The Today window
+now has that box (plain Markdown textarea, Ctrl/Cmd+S saves). Reads: `GET /daily`. Saves use the
+classic endpoint `PUT /daily/notes {date, notes}` (harness op `daily notes_set`, audited). Before a
+write the day is re-read; if the day's record does not exist yet (before the 03:10 CT rollover) it is
+created first with the existing `POST /daily/refresh` (same rollover as the cron job, so yesterday's
+open `- [ ]` items carry over), and if the saved notes differ from what was loaded nothing is written:
+the saved text is placed above the unsaved text for review. The box is never re-rendered while dirty;
+drafts are kept per day in localStorage; closing the window / reloading asks first. No schema change.
+Tests: `ui/desktop/e2e/rw5.test.js` (scratch DB only). Rollback:
+`cp run-ui.sh.pre-dailynote-20261031 run-ui.sh && bash run-ui.sh` (image `pre-dailynote-20261031`).
