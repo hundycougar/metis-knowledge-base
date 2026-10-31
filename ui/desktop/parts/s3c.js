@@ -1,0 +1,335 @@
+/* ================= shared bits for the data windows ================= */
+const pick=o=>o==null?'':typeof o==='string'?o:(o.title||o.text||o.label||o.name||o.summary||'');
+const loadingHTML='<div class="loading">loading…</div>';
+const errHTML=(e,retry)=>`<div class="empty err">couldn't load: ${esc(e.message||e)}${retry?'<br><br><button class="btn" data-act="retry">retry</button>':''}</div>`;
+function armed(b,label='confirm?'){ // two-click confirm for anything that changes data in bulk or merges
+  if(b.dataset.armed==='1')return true;
+  b.dataset.armed='1';b._t=b.innerHTML;b.innerHTML=esc(label);b.classList.add('arm');
+  setTimeout(()=>{if(b.isConnected&&b.dataset.armed==='1'){b.dataset.armed='';b.innerHTML=b._t;b.classList.remove('arm');}},4000);
+  return false;
+}
+function taskRow(t,opts={}){
+  const done=isDone(t.status),rec=!!t.recurrence_rule,dis=done&&rec;
+  rememberTask(t);
+  return `<div class="row${done?' done':''}"><input type="checkbox" class="cb" data-toggle="${esc(t.id)}" ${done?'checked':''} ${dis||t.status==='CANCELLED'?'disabled title="recurring/cancelled tasks are reopened from the classic view"':''} aria-label="Mark ${esc(t.title)} ${done?'not done':'done'}">
+    <span class="tt" data-open="task:${esc(t.id)}">${esc(t.title)}${rec?' <span class="faint" title="recurring">↻</span>':''}</span>
+    ${opts.tags&&t.tags&&t.tags.length?`<span>${t.tags.slice(0,1).map(x=>`<span class="chip tag" data-tag="${esc(x)}">${esc(x)}</span>`).join('')}</span>`:''}
+    <span class="st ${stCls(t.status)}">${esc(String(t.status||'').toLowerCase())}</span><span class="due">${esc(fmtDue(t.due_at))}</span></div>`;
+}
+const TASKS_BY_ID=new Map();
+async function setTaskDone(id,done){
+  const t=TASKS_BY_ID.get(id)||{title:nodeInfo('task:'+id).label};
+  if(done&&t.recurrence_rule&&!confirm(`"${t.title}" is recurring. Completing it schedules the next occurrence. Continue?`)){emit('tasks');return;}
+  try{
+    if(done)await post('/tasks/'+id+'/complete',{});
+    else await patch('/tasks/'+id,{status:'READY'});
+    toast((done?'✓ done: ':'reopened: ')+trunc(t.title,60));
+  }catch(e){toast('task update failed: '+e.message,'err');}
+  invalidate('tasks:','counts','ent:');emit('tasks');loadCounts().catch(()=>{});
+}
+function wireTasks(root){
+  root.addEventListener('change',e=>{const c=e.target.closest('[data-toggle]');if(!c)return;c.disabled=true;setTaskDone(c.dataset.toggle,c.checked);});
+}
+const track=list=>{list.forEach(t=>TASKS_BY_ID.set(t.id,t));return list;};
+function onBus(names,fn){names.forEach(n=>bus.addEventListener(n,fn));return()=>names.forEach(n=>bus.removeEventListener(n,fn));}
+
+/* ================= today ================= */
+function buildToday(body){
+  const root=h(`<div class="scroll pad today">${loadingHTML}</div>`);body.appendChild(root);wireTasks(root);
+  let busy=false;
+  const draw=async()=>{
+    if(busy)return;busy=true;
+    try{
+      const [d,tk]=await Promise.all([cached('daily',60000,()=>get('/daily')),loadTasks('view=today').then(track)]);
+      await loadCounts().catch(()=>{});
+      const c=COUNTS||{},r=REVIEW||{},mt=d.meetings||[],pr=d.priorities||[],otd=d.on_this_day||[];
+      const nowHM=new Date().toLocaleTimeString('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit'});
+      root.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate())}</div><div class="wx">${d.one_thing?'one thing: '+esc(trunc(pick(d.one_thing),120)):'Central time · '+esc(fmtClock())}</div></div></div>
+       <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const past=hm&&hm<nowHM;return `<div class="ev${past?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:'<div class="faint">no meetings today</div>'}
+       ${pr.length?`<h3 class="sec">Priorities</h3><div class="rows">${pr.slice(0,8).map(p=>`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:''}
+       <h3 class="sec">Due today · ${tk.length}</h3><div class="rows">${tk.slice(0,12).map(t=>taskRow(t)).join('')||'<div class="faint">nothing due today</div>'}</div>
+       ${tk.length>12?`<div class="faint" style="margin-top:4px"><span class="lnk" data-openapp="tasks">${tk.length-12} more in Tasks →</span></div>`:''}
+       <h3 class="sec">At a glance</h3><div class="muted">${c.open_tasks??'?'} open tasks · ${c.waiting??0} waiting · <span class="lnk" data-openapp="inbox">${(c.inbox||0)+(r.proposals||0)} to triage</span> · <span class="lnk" data-openapp="grooming">${r.grooming||0} grooming</span> · ${c.documents??'?'} notes · ${c.tags??'?'} tags</div>
+       ${otd.length?`<h3 class="sec">On this day</h3><div class="rows">${otd.slice(0,6).map(o=>`<div class="row"><span class="tt"${o.id||o.document_id?` data-open="note:${esc(o.document_id||o.id)}"`:''}>${esc(trunc(pick(o),100))}</span><span class="due">${esc(o.year||o.date||'')}</span></div>`).join('')}</div>`:''}
+       ${d.digest?`<details class="digest"><summary class="sec">Daily digest</summary><div class="doc">${md(String(d.digest))}</div></details>`:''}
+       ${d.quiz&&d.quiz.question?`<details class="digest"><summary class="sec">Quiz</summary><p>${esc(d.quiz.question)}</p><details><summary class="faint">answer</summary><p>${esc(d.quiz.answer||'')}</p></details></details>`:''}`;
+    }catch(e){root.innerHTML=errHTML(e,true);}
+    finally{busy=false;}
+  };
+  root.addEventListener('click',e=>{const a=e.target.closest('[data-openapp]');if(a)openWin(a.dataset.openapp);if(e.target.closest('[data-act="retry"]')){invalidate('daily');draw();}});
+  draw();const t=setInterval(()=>{invalidate('daily');draw();},300000);
+  const un=onBus(['tasks','inbox','counts-changed','refresh'],draw);
+  return{destroy:()=>{un();clearInterval(t);}};
+}
+
+/* ================= inbox (triage proposals + captures; same endpoints as classic Review/Inbox) ================= */
+function buildInbox(body){
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
+  let P=[],I=[];
+  const draw=async()=>{
+    try{
+      const [pr,ib]=await Promise.all([get('/proposals'),get('/inbox')]);
+      P=pr.proposals||[];I=(ib.items||[]).filter(i=>!P.some(p=>p.inbox_item_id===i.id));
+      const n=P.length+I.length;
+      root.innerHTML=`<h3 class="sec">awaiting review · <span class="cnt">${n}</span></h3>`+
+       (!n?`<div class="empty">inbox zero ✨</div>`:'')+
+       P.map(p=>{const pp=p.proposed||{};const act=String(p.action||'').toUpperCase();return `<div class="card" data-pid="${esc(p.id)}">
+         <div class="src">${esc(p.capture_type||'capture')} · ${esc(fmtWhen(p.captured_at))} · proposal: <b>${esc(act.toLowerCase())}</b>${p.confidence!=null?' · '+Math.round(p.confidence*100)+'% conf':''}</div>
+         ${pp.title?`<div><b>${esc(pp.title)}</b></div>`:''}<div class="muted clip3">${esc(trunc(p.captured_text,300))}</div>
+         ${p.rationale?`<div class="faint" style="font-size:11.5px;margin-top:4px"><i>${esc(trunc(p.rationale,200))}</i></div>`:''}
+         <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${(pp.tags||[]).map(t=>`<span class="chip tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}${pp.due_date?`<span class="chip">due ${esc(pp.due_date)}</span>`:''}</div>
+         <div class="acts">${act==='DISCARD'?'<span class="faint">discard proposals are handled in the classic Review page</span>':`<button class="btn pri" data-act="approve">✓ approve as ${esc(act.toLowerCase())}</button>`}<button class="btn ghost" data-act="reject">✕ dismiss</button></div></div>`;}).join('')+
+       I.map(i=>`<div class="card" data-iid="${esc(i.id)}"><div class="src">capture · ${esc(fmtWhen(i.captured_at))}${i.attachment?' · 📎 attachment':''}</div><div class="clip3">${esc(trunc(i.captured_text,300))}</div>
+         <div class="acts"><button class="btn pri" data-act="convert">→ make task</button><button class="btn ghost" data-act="process">mark reviewed</button></div></div>`).join('');
+    }catch(e){root.innerHTML=errHTML(e,true);}
+  };
+  root.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
+    if(a==='retry'){draw();return;}
+    const card=b.closest('.card');if(!card)return;
+    if(!armed(b))return;
+    card.querySelectorAll('button').forEach(x=>x.disabled=true);
+    try{
+      if(card.dataset.pid){const id=card.dataset.pid;
+        if(a==='approve')await post('/proposals/'+id+'/approve',{});else if(a==='reject')await post('/proposals/'+id+'/reject',{});
+      }else{const id=card.dataset.iid;
+        if(a==='convert')await post('/inbox/'+id+'/convert',{});else if(a==='process')await post('/inbox/'+id+'/process',{});
+      }
+      card.classList.add(a==='approve'||a==='convert'?'out-r':'out-l');
+      toast({approve:'✓ approved',reject:'dismissed',convert:'✓ task created',process:'marked reviewed'}[a]);
+      invalidate('counts','tasks:');setTimeout(()=>{emit('inbox');emit('tasks');loadCounts().catch(()=>{});},450);
+    }catch(err){toast(err.message,'err');card.querySelectorAll('button').forEach(x=>x.disabled=false);}
+  });
+  draw();const un=onBus(['inbox','refresh'],draw);return{destroy:un};
+}
+
+/* ================= tasks ================= */
+function buildTasks(body){
+  const root=h(`<div class="scroll pad"><div class="filters"></div><input class="tq" placeholder="search tasks…" aria-label="Search tasks"><div class="rows">${loadingHTML}</div><p class="faint" style="font-size:11px;margin-top:12px">tick to complete · untick to reopen · click a title to open · editing lives in the classic view</p></div>`);
+  body.appendChild(root);wireTasks(root);
+  let filt='open',q='',qt=0;const fl=$('.filters',root),rows=$('.rows',root),qi=$('.tq',root);
+  const drawF=n=>{fl.innerHTML=TASK_VIEWS.map(f=>`<button class="btn${f===filt?' on':''}" data-f="${f}">${f}${f===filt&&n!=null?` <span class="faint">${n}</span>`:''}</button>`).join('');};
+  const draw=async()=>{
+    drawF();
+    try{
+      const base=filt==='done'?'status=done':'view='+filt;
+      const list=track(await loadTasks(base+(q?'&q='+encodeURIComponent(q):'')));
+      drawF(list.length);
+      rows.innerHTML=list.slice(0,300).map(t=>taskRow(t,{tags:true})).join('')||'<div class="empty">nothing here</div>';
+    }catch(e){rows.innerHTML=errHTML(e);}
+  };
+  fl.addEventListener('click',e=>{const f=e.target.closest('[data-f]');if(f){filt=f.dataset.f;draw();}});
+  qi.oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{q=qi.value.trim();draw();},250);};
+  draw();const un=onBus(['tasks','refresh'],draw);return{destroy:un};
+}
+
+/* ================= item viewer (note / person / task / project / tag / …) ================= */
+function linkList(list){return `<div class="links">${list.map(n=>`<button ${n.type==='tag'?`data-tag="${esc(n.label.replace(/^#/,''))}"`:`data-open="${esc(n.id)}"`}><span class="tdot" style="background:${TYPE_COLOR[n.type]||'#888'}"></span>${esc(trunc(n.label,70))}<small>${esc(n.type)}${n.via&&n.type!=='tag'?' · '+esc(n.via):''}</small></button>`).join('')}</div>`;}
+const tagChips=tags=>(tags||[]).map(t=>`<span class="chip tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('');
+const badge=(type)=>`<span class="typebadge" style="background:${TYPE_COLOR[type]||'#888'}">${esc(type)}</span>`;
+async function linkedSection(id){
+  try{const g=await cached('graph:'+id,60000,()=>get('/desktop/graph?id='+encodeURIComponent(id)+'&limit=40'));
+    const nb=g.neighbours.map(n=>({...rememberServer(n),via:n.via})).filter(n=>n.type!=='tag');
+    return nb.length?`<h3 class="sec">linked · ${g.total}</h3>${linkList(nb)}`:'';}
+  catch(e){return `<div class="faint">links unavailable: ${esc(e.message)}</div>`;}
+}
+async function itemDoc(id){
+  const inf=nodeInfo(id);if(!inf)throw new Error('unknown item');
+  const [pre,uuid]=id.split(/:(.*)/);const type=inf.type;
+  const mapBtn=`<button class="btn" data-map="${esc(id)}">◎ show in mind map</button>`;
+  if(type==='tag'){
+    const g=await get('/desktop/graph?id='+encodeURIComponent(id)+'&limit=60');
+    const nb=g.neighbours.map(n=>({...rememberServer(n),via:null}));
+    return{title:'#'+inf.tag,html:`<div class="doc"><div class="meta">${badge('tag')}<span class="faint">${g.total} items · ${Object.entries(g.by_type||{}).map(([k,v])=>v+' '+(TYPE_PLURAL[SERVER_TYPE[k]]||k)).join(', ')}</span></div><h1>#${esc(inf.tag)}</h1>
+      <div class="meta">${mapBtn}</div><h3 class="sec">tagged items${g.truncated?' · newest '+nb.length:''}</h3>${linkList(nb)}</div>`};
+  }
+  if(type==='note'){
+    const n=(await get('/note/'+uuid)).note;remember(id,'note',n.title);
+    let src=n.content_markdown||'';const cut=src.length>80000;if(cut)src=src.slice(0,80000);
+    if(!/^#\s/.test(src))src='# '+n.title+'\n'+src;
+    return{title:n.title,html:`<div class="doc"><div class="meta">${badge('note')}<span class="faint">${esc(n.document_type||'')} · ${esc(shortId(id))}</span></div>${md(src)}${cut?'<p class="faint">… truncated — open in the classic Knowledge page for the full text</p>':''}
+      <div class="meta" style="margin-top:12px">${tagChips(n.tags)}</div><div class="meta">${mapBtn}</div>${await linkedSection(id)}</div>`};
+  }
+  if(type==='person'){
+    const p=(await get('/person/'+uuid)).person;remember(id,'person',p.display_name);
+    const tl=l=>l.length?`<div class="rows">${track(l).map(t=>taskRow(t)).join('')}</div>`:'<div class="faint">none</div>';
+    return{title:p.display_name,html:`<div class="doc"><div class="meta">${badge('person')}<span class="faint">${esc([p.relationship_kind,p.job_title,p.organization].filter(Boolean).join(' · '))}</span></div><h1>${esc(p.display_name)}</h1>
+      ${p.notes?md(p.notes):''}<div class="meta">${mapBtn}</div>
+      <h3 class="sec">open tasks</h3>${tl(p.tasks||[])}<h3 class="sec">waiting on them</h3>${tl(p.waiting_for_tasks||[])}
+      ${(p.projects||[]).length?`<h3 class="sec">projects</h3>${linkList(p.projects.map(x=>({...remember('proj:'+x.id,'project',x.title)})))}`:''}${await linkedSection(id)}</div>`};
+  }
+  const e=(await cached('ent:'+uuid,15000,()=>get('/desktop/entity/'+uuid))).entity;
+  remember(id,SERVER_TYPE[e.type],e.label);
+  let bodyHTML='';
+  if(e.type==='TASK'){
+    const done=isDone(e.status);TASKS_BY_ID.set(uuid,{id:uuid,title:e.label,status:e.status,recurrence_rule:e.recurrence_rule});
+    bodyHTML=`<div class="meta"><span class="st ${stCls(e.status)}">${esc(String(e.status).toLowerCase())}</span>${e.due_at?`<span class="due">due ${esc(fmtDue(e.due_at))}</span>`:''}${e.recurrence_rule?'<span class="faint">↻ recurring</span>':''}${e.waiting_for?`<span class="faint">waiting for ${esc(e.waiting_for)}</span>`:''}</div>
+      <h1>${esc(e.label)}</h1>${e.description?md(e.description):''}
+      <div class="meta">${e.project_id?`<button class="btn" data-open="proj:${esc(e.project_id)}">project: ${esc(e.project||'')}</button>`:''}${e.area?`<span class="chip">${esc(e.area)}</span>`:''}${e.completed_at?`<span class="faint">completed ${esc(fmtWhen(e.completed_at))}</span>`:''}</div>
+      <div class="meta">${!done?`<button class="btn pri" data-done="${esc(uuid)}">✓ mark done</button>`:e.status==='DONE'&&!e.recurrence_rule?`<button class="btn" data-reopen="${esc(uuid)}">reopen</button>`:''}</div>`;
+    if(e.project_id)remember('proj:'+e.project_id,'project',e.project);
+  }else if(e.type==='PROJECT'){
+    bodyHTML=`<div class="meta"><span class="chip">${esc(String(e.status||'').toLowerCase())}</span><span class="faint">${e.open_tasks} open tasks${e.target_date?' · target '+esc(e.target_date):''}</span></div><h1>${esc(e.label)}</h1>
+      ${e.summary?md(e.summary):''}${e.description?md(e.description):''}${e.desired_outcome?'<h3 class="sec">desired outcome</h3>'+md(e.desired_outcome):''}${e.success_criteria?'<h3 class="sec">success criteria</h3>'+md(String(e.success_criteria)):''}`;
+  }else if(e.type==='MEMORY'){
+    bodyHTML=`<div class="meta">${e.occurred_on?`<span class="faint">${esc(e.occurred_on)}</span>`:''}${e.starred?'<span>★</span>':''}</div><h1>${esc(e.label)}</h1>${e.description?md(e.description):''}`;
+    if(e.source_entity_id)bodyHTML+=`<div class="meta"><span class="faint">source</span> <span class="lnk" data-find="${esc(e.source_entity_id)}">${esc(e.source_entity_id.slice(0,8))}</span></div>`;
+  }else if(e.type==='KNOWLEDGE_ITEM'){
+    if(e.source_entity_id)remember('note:'+e.source_entity_id,'note',e.source_title);
+    bodyHTML=`<div class="meta"><span class="chip">${esc(e.item_type||'fact')}</span>${e.occurred_on?`<span class="faint">${esc(e.occurred_on)}</span>`:''}</div><p style="font-size:15px">${esc(e.statement)}</p>${e.detail?md(String(e.detail)):''}
+      ${e.source_entity_id&&e.source_title?`<div class="meta"><span class="faint">from</span> <button class="btn" data-open="note:${esc(e.source_entity_id)}">${esc(trunc(e.source_title,60))}</button></div>`:''}`;
+  }else if(e.type==='CONCEPT'){
+    bodyHTML=`<div class="meta"><span class="chip">${esc(e.concept_kind||'concept')}</span><span class="faint">mentioned in ${e.mentions} items</span></div><h1>${esc(e.label)}</h1>`;
+  }else{
+    bodyHTML=`<h1>${esc(e.label)}</h1>${e.description?md(e.description):''}`;
+  }
+  return{title:e.label,html:`<div class="doc"><div class="meta">${badge(SERVER_TYPE[e.type])}<span class="faint">${esc(shortId(id))} · updated ${esc(fmtWhen(e.updated_at))}</span></div>${bodyHTML}
+    <div class="meta" style="margin-top:12px">${tagChips(e.tags)}</div><div class="meta">${mapBtn}</div>${await linkedSection(id)}</div>`};
+}
+function wireItem(root){
+  wireTasks(root);
+  root.addEventListener('click',e=>{
+    const d=e.target.closest('[data-done]');if(d){d.disabled=true;setTaskDone(d.dataset.done,true);return;}
+    const r=e.target.closest('[data-reopen]');if(r){r.disabled=true;setTaskDone(r.dataset.reopen,false);}
+  });
+}
+function buildItem(body,w,id){
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);wireItem(root);
+  const draw=async()=>{try{const d=await itemDoc(id);root.innerHTML=d.html;if(d.title)setWinTitle(w,trunc(d.title,80));}catch(e){root.innerHTML=errHTML(e,true);}};
+  root.addEventListener('click',e=>{if(e.target.closest('[data-act="retry"]'))draw();});
+  draw();const un=onBus(['tasks'],()=>{if(id.startsWith('task:')||id.startsWith('p:')||id.startsWith('proj:')){invalidate('ent:');draw();}});
+  return{destroy:un};
+}
+
+/* ================= notes ================= */
+function buildNotes(body){
+  const root=h(`<div class="notes"><div class="list"><input placeholder="filter · Enter = full-text search" aria-label="Filter notes"><div class="lis">${loadingHTML}</div></div><div class="scroll pad view"><div class="empty">select a note</div></div></div>`);body.appendChild(root);
+  wireItem(root);
+  const lis=$('.lis',root),view=$('.view',root),f=$('input',root);let cur=null,all=[],found=null;
+  const drawList=()=>{
+    const q=f.value.toLowerCase().trim();
+    const list=found||all.filter(n=>!q||(n.title+' '+(n.tags||[]).join(' ')+' '+(n.document_type||'')).toLowerCase().includes(q));
+    lis.innerHTML=(found?`<div class="faint" style="padding:6px 8px">${found.length} search results · <span class="lnk" data-clear="1">clear</span></div>`:'')+
+      list.slice(0,300).map(n=>`<div class="li${n.id===cur?' on':''}" data-sel="${esc(n.id)}" tabindex="0"><span class="tdot" style="background:${TYPE_COLOR.note}"></span> ${esc(n.title)}<small>${esc(n.document_type||'')} ${esc(fmtShortDate(new Date(n.updated_at||Date.now())))} ${(n.tags||[]).slice(0,3).map(t=>'#'+esc(t)).join(' ')}</small></div>`).join('')||'<div class="empty">no notes match</div>';
+  };
+  const show=async id=>{cur=id;drawList();view.innerHTML=loadingHTML;
+    try{const d=await itemDoc('note:'+id);if(cur!==id)return;view.innerHTML=d.html+`<div class="meta" style="margin-top:12px"><button class="btn" data-open="note:${esc(id)}">↗ open in own window</button></div>`;}catch(e){view.innerHTML=errHTML(e);}};
+  lis.addEventListener('click',e=>{if(e.target.closest('[data-clear]')){found=null;f.value='';drawList();return;}const s=e.target.closest('[data-sel]');if(s)show(s.dataset.sel);});
+  lis.addEventListener('dblclick',e=>{const s=e.target.closest('[data-sel]');if(s)openWin('item','note:'+s.dataset.sel);});
+  lis.addEventListener('keydown',e=>{const s=e.target.closest('[data-sel]');if(s&&e.key==='Enter')show(s.dataset.sel);});
+  f.oninput=()=>{found=null;drawList();};
+  f.addEventListener('keydown',async e=>{if(e.key!=='Enter'||!f.value.trim())return;
+    try{const r=await post('/search',{query:f.value.trim(),mode:'hybrid',limit:30}).catch(()=>post('/search',{query:f.value.trim(),mode:'lexical',limit:30}));
+      found=(r.results||[]).map(x=>({id:x.document_id,title:x.title,document_type:x.match_type,tags:[]}));found.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(err){toast(err.message,'err');}});
+  (async()=>{try{all=(await cached('notes',60000,()=>get('/notes'))).notes||[];all.forEach(n=>remember('note:'+n.id,'note',n.title));drawList();}catch(e){lis.innerHTML=errHTML(e);}})();
+  return{};
+}
+
+/* ================= grooming (port of the classic Review › Grooming cards) ================= */
+const GKINDS=['TAG_MERGE','TAG_TYPO','TITLE','ENTITY_ALIAS','PROJECT_REF'];
+const TAG_KINDS=['TAG_MERGE','TAG_TYPO','TITLE'];
+function groomCard(s){
+  const p=s.payload||{},members=p.members||[],uses=p.uses||{};
+  let action='',detail='';
+  if(TAG_KINDS.includes(s.kind)){
+    const into=p.canonical||members[0];const choices=s.kind==='TITLE'?members.slice(1):members;
+    detail=`<div class="chips">${members.map(m=>`<span class="chip tag">${esc(m)}${uses[m]!=null?' · '+uses[m]:''}</span>`).join('')}</div>`;
+    action=choices.length>1?`<select class="into" aria-label="merge into">${choices.map(c=>`<option${c===into?' selected':''}>${esc(c)}</option>`).join('')}</select><button class="btn pri" data-act="merge">merge</button>`
+      :`<button class="btn pri" data-act="merge" data-into="${esc(into)}">merge into ${esc(into)}</button>`;
+  }else if(s.kind==='ENTITY_ALIAS'){
+    detail=`<div class="muted" style="font-size:12px">${esc(p.method||'')}${p.confidence!=null?' · '+Math.round(p.confidence*100)+'% conf':''}</div>`;
+    action=`<button class="btn pri" data-act="merge">merge into ${esc(p.canonical_name||'canonical')}</button>`;
+  }else if(s.kind==='PROJECT_REF'){
+    action=`<button class="btn pri" data-act="merge">link to ${esc(p.project_title||'project')}</button>`;
+  }
+  return `<div class="card" data-gid="${esc(s.id)}"><span class="conf">${esc(s.kind.toLowerCase().replace('_',' '))}</span>
+    <div><b>${esc(s.title)}</b></div>${detail}${p.reason?`<div class="muted" style="font-size:11.5px;margin-top:5px"><i>${esc(p.reason)}</i></div>`:''}
+    <div class="acts">${action}<button class="btn" data-act="keep">keep both</button><button class="btn ghost" data-act="dismiss">dismiss</button></div></div>`;
+}
+function buildGrooming(body){
+  const root=h(`<div class="scroll pad gs"><div class="filters"></div><div class="glist">${loadingHTML}</div><div class="gmore"></div></div>`);body.appendChild(root);
+  let kind='',offset=0,counts={};const fl=$('.filters',root),gl=$('.glist',root),gm=$('.gmore',root);const LIM=25;
+  const drawF=()=>{const tot=Object.values(counts).reduce((a,b)=>a+b,0);
+    fl.innerHTML=`<button class="btn${!kind?' on':''}" data-k="">all <span class="faint">${tot}</span></button>`+GKINDS.filter(k=>counts[k]).map(k=>`<button class="btn${k===kind?' on':''}" data-k="${k}">${k.toLowerCase().replace('_',' ')} <span class="faint">${counts[k]}</span></button>`).join('');};
+  const load=async(more)=>{
+    if(!more){offset=0;gl.innerHTML=loadingHTML;}
+    try{
+      const g=await get(`/grooming?limit=${LIM}&offset=${offset}${kind?'&kind='+kind:''}`);
+      counts=g.counts||{};drawF();
+      const html=(g.suggestions||[]).map(groomCard).join('');
+      if(more)gl.insertAdjacentHTML('beforeend',html);else gl.innerHTML=html||'<div class="empty">all caught up ✓</div>';
+      offset+=(g.suggestions||[]).length;
+      const total=kind?counts[kind]||0:Object.values(counts).reduce((a,b)=>a+b,0);
+      gm.innerHTML=offset<total?`<button class="btn" data-act="more">load more (${total-offset} left)</button>`:'';
+    }catch(e){gl.innerHTML=errHTML(e,true);}
+  };
+  fl.addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b){kind=b.dataset.k;load(false);}});
+  root.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
+    if(a==='more'){load(true);return;}if(a==='retry'){load(false);return;}
+    const card=b.closest('.card');if(!card)return;
+    if(a==='merge'&&!armed(b,'confirm merge?'))return;
+    const body={decision:a};
+    if(a==='merge'){const sel=$('select.into',card);const into=sel?sel.value:b.dataset.into;if(into)body.into=into;}
+    card.querySelectorAll('button,select').forEach(x=>x.disabled=true);
+    try{
+      const r=await post('/grooming/'+card.dataset.gid+'/decide',body);
+      card.querySelector('.acts').insertAdjacentHTML('beforeend',`<span class="res ${a==='dismiss'?'faint':'acc'}">${esc(a==='merge'?'✓ done':a==='keep'?'kept both':'dismissed')}${r&&r.retagged!=null?' · '+r.retagged+' retagged':''}</span>`);
+      setTimeout(()=>card.classList.add(a==='merge'?'out-r':'out-l'),400);
+      setTimeout(()=>{card.remove();offset=Math.max(0,offset-1);const k=Object.keys(counts).find(k=>card.querySelector('.conf').textContent===k.toLowerCase().replace('_',' '));if(k&&counts[k])counts[k]--;drawF();if(!gl.querySelector('.card'))load(false);},900);
+      if(a==='merge'){invalidate('tags','graph:');NB.clear();}
+      invalidate('counts');loadCounts().catch(()=>{});
+    }catch(err){toast(err.message,'err');card.querySelectorAll('button,select').forEach(x=>x.disabled=false);}
+  });
+  load(false);const un=onBus(['refresh'],()=>load(false));return{destroy:un};
+}
+
+/* ================= jobs (real status only: cron run records, agent jobs, LLM calls, nudges, alerts) ================= */
+function buildJobs(body){
+  const root=h(`<div class="scroll pad jobs2">${loadingHTML}</div>`);body.appendChild(root);
+  const draw=async()=>{
+    const j=JOBS&&!JOBS.error?JOBS:await refreshJobs();
+    if(j.error){root.innerHTML=errHTML(new Error(j.error),true);return;}
+    const al=await get('/health/alerts').catch(()=>({alerts:[]}));
+    const c=j.cron||{};let html=`<div class="faint" style="font-size:11.5px">updated ${esc(fmtWhen(j.generated_at))} · refreshes every 2 min · <span class="lnk" data-act="retry">refresh now</span></div>`;
+    if(c.available){
+      const js=c.jobs.slice().sort((a,b)=>String(b.last_start||'').localeCompare(String(a.last_start||'')));
+      html+=`<h3 class="sec">scheduled jobs · ${js.length}</h3><table><thead><tr><th>job</th><th>state</th><th>last run</th><th>24h</th><th>every</th></tr></thead><tbody>${js.map(x=>{
+        const st=x.runs===0?['idle','never run']:x.last_rc!==0?['bad','failed rc='+x.last_rc]:x.stale?['warn','late']:['','ok'];
+        const iv=x.typical_interval_s?(x.typical_interval_s>=3600?Math.round(x.typical_interval_s/3600)+'h':Math.round(x.typical_interval_s/60)+'m'):'—';
+        return `<tr title="${esc((x.recent||[]).map(r=>r.start+' rc='+r.rc).join('\n'))}"><td class="jname">${esc(x.name)}</td><td><span class="jst"><span class="dot ${st[0]}"></span>${st[1]}</span></td><td class="muted">${esc(x.last_start?fmtWhen(x.last_start)+' ('+ago(x.last_start)+')':'—')}</td><td class="muted">${x.runs_24h}${x.failed_24h?` <span class="err">· ${x.failed_24h} failed</span>`:''}</td><td class="muted">${iv}</td></tr>`;}).join('')}</tbody></table>
+        <p class="faint" style="font-size:11px">from the cron run records (start time + exit code only; job output is not shown)</p>`;
+    }else html+=`<h3 class="sec">scheduled jobs</h3><div class="faint">not available yet: ${esc(c.reason||'cron run records are not mounted')}</div>`;
+    const aj=j.agent_jobs||[];
+    html+=`<h3 class="sec">agent jobs</h3>${aj.length?`<table><tbody>${aj.map(a=>`<tr><td class="jname">${esc(a.job_type||a.kind||'job')}</td><td>${esc(String(a.status||'').toLowerCase())}</td><td class="muted">${esc(fmtWhen(a.created_at))}</td><td class="muted">${esc(trunc(a.title||a.summary||'',60))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none recorded</div>'}`;
+    const llm=j.llm||[];
+    html+=`<h3 class="sec">model calls (7 days)</h3>${llm.length?`<table><thead><tr><th>purpose</th><th>24h</th><th>7d</th><th>failed</th><th>last</th></tr></thead><tbody>${llm.map(l=>`<tr><td class="jname">${esc(l.purpose)}</td><td>${l.n_24h}</td><td>${l.n_7d}</td><td>${l.failed_7d?`<span class="err">${l.failed_7d}</span>`:0}</td><td class="muted">${esc(ago(l.last_at))}</td></tr>`).join('')}</tbody></table>`:'<div class="faint">none</div>'}`;
+    const nd=j.nudges||[];
+    if(nd.length)html+=`<h3 class="sec">nudges (7 days)</h3><table><tbody>${nd.map(n=>`<tr><td class="jname">${esc(n.feature)}</td><td>${n.n_7d??n.n??''}</td><td class="muted">${esc(ago(n.last_at))}</td></tr>`).join('')}</tbody></table>`;
+    const gr=j.grooming_runs||[];
+    if(gr.length)html+=`<h3 class="sec">grooming runs</h3><table><tbody>${gr.map(g=>`<tr><td class="muted">${esc(fmtWhen(g.started_at))}</td><td>${esc(Object.entries(g.counts||{}).map(([k,v])=>v+' '+k.toLowerCase()).join(', ')||String(g.total||''))}</td><td class="muted">${g.pending??''} pending</td></tr>`).join('')}</tbody></table>`;
+    const A=al.alerts||[];
+    html+=`<h3 class="sec">system alerts</h3>${A.length?`<div class="rows">${A.slice(0,10).map(a=>`<div class="row"><span class="tt">${a.urgent?'<span class="err">●</span> ':''}${esc(trunc(a.title,90))}</span><span class="st ${a.status==='RESOLVED'?'done':'blocked'}">${esc(String(a.status||'').toLowerCase())}</span><span class="due">${esc(fmtWhen(a.created_at))}</span></div>`).join('')}</div>`:'<div class="faint">no alerts</div>'}`;
+    root.innerHTML=html;
+  };
+  root.addEventListener('click',async e=>{if(e.target.closest('[data-act="retry"]')){root.innerHTML=loadingHTML;await refreshJobs();}});
+  draw();const f=()=>draw();bus.addEventListener('jobs',f);
+  return{destroy:()=>bus.removeEventListener('jobs',f)};
+}
+
+/* ================= boot ================= */
+function checkMobile(){
+  const m=innerWidth<800;const was=isMobile();
+  document.body.classList.toggle('mobile',m);
+  if(!m)WM.wins.forEach(w=>{clampWin(w);applyGeom(w);});
+  else if(!was&&WM.active)focusWin(WM.active,false);
+}
+window.addEventListener('resize',checkMobile);
+(async()=>{
+  try{await get('/today');}catch(e){if(authLost){location.replace('/login');return;}}
+  checkMobile();drawWall();tickClock();updateJobInd();
+  await loadTags().catch(()=>{});
+  loadLayout();renderTaskbar();
+  loadCounts().catch(()=>{});refreshJobs();
+})();
+window.__metis={WM,openWin,focusWin,closeWin,minimizeWin,restoreWin,toggleMax,resetLayout,LS,setTheme,setRetro,NODES,NB,get theme(){return theme;},get retro(){return retroOn;},get jobs(){return JOBS;}};

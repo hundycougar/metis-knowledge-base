@@ -98,3 +98,36 @@ Rollback: `prod.sh rm -sf mcp-http`; `sudo tailscale serve --https=8790 off`; re
 and delete `mcp_http.py`; `docker tag personal-assistant-design-python:pre-mcp-http-20261030 personal-assistant-design-python:latest`
 (then `prod.sh up -d api worker embedder capture-worker` if they were recreated on the new image);
 revoke tokens / `rm -r /home/box/metis/secrets/mcp-http /home/box/metis/secrets/mcp-claude-code.token`.
+
+## Desktop view (beta)
+
+An alternate "hacker desktop" interface at `https://metis.tail8bf3d1.ts.net:8787/desktop`, served by the same
+`metis-ui-test` container behind the same login. The classic UI at `/` is unchanged apart from a small
+"Desktop view beta" link in its top bar. The desktop launcher has a "← Classic view" link back.
+
+- **Source**: `ui/src/personal_assistant_api/metis_ui_static/desktop/index.html` is one static file with no build
+  toolchain. It is assembled from `ui/desktop/parts/*` by `ui/desktop/assemble.py`. `metis_ui.py` serves `/desktop` with
+  `Cache-Control: no-store`. When you are not logged in, document requests redirect to `/login`.
+- **Data**: the desktop calls the same `/api/plugins/personal-assistant/*` endpoints as the classic UI, with the same
+  session, Origin check and validation. `metis_desktop.py` adds three **read-only** endpoints under
+  `/api/plugins/personal-assistant/desktop/`:
+  - `graph?id=tag:<name>|<type>:<uuid>&limit=` gives the mind-map neighbours from real tags, entity_tags and links.
+  - `entity/{uuid}`
+  - `jobs` reads the cron log status from `METIS_CRON_LOG_DIR`, which is bind-mounted read-only, plus agent jobs and grooming runs.
+  There are no new write paths and no migrations.
+- **Windows**: Mind map (lazy expansion, node cap 150), Today, Terminal, Tasks, Inbox, Notes, item viewer,
+  Grooming and Jobs. The window layout is kept in localStorage `metis.desktop.layout.v1`. Themes are Hub, Graphite and Ember, plus Retro.
+  On mobile it falls back to a simpler layout.
+- **Terminal**: `search` (hybrid), `open`, `tags`, `tag`, `today`, `tasks`, `inbox`, `map`, `groom`, `jobs`, `refresh`,
+  `classic`, `theme`, `retro`, `help`.
+- **Writes** are only the ones the classic UI already supports. Each needs a two-click confirm.
+  - Tasks: complete or reopen.
+  - Inbox: approve or reject proposals, and convert or process captures.
+  - Grooming: Merge, Keep both or Dismiss.
+- **Deploy**: build `ui/image/Dockerfile.desktop-layer` (FROM `metis-ui-test:grooming-20261030`, then copy the three files
+  into `/app/src/personal_assistant_api/`) as `metis-ui-test:desktop-20261031`, then run `ui/run-ui.sh`. It adds the
+  `/home/box/metis/logs/cron:/cronlogs:ro` mount.
+- **Rollback**: restore `run-ui.sh.pre-desktop-20261031` (image `grooming-20261030`) and rerun it. The DB is not touched.
+- **Tests**: `ui/desktop/e2e/` holds the Playwright scripts. `ro.test.js` runs against a read-only staging container on prod data.
+  `rw*.test.js` run only against a staging container on the scratch DB `assistant_groomtest`. Start both with
+  `ui/desktop/staging/start-staging.sh`, which uses a staging-only login whose env file is not committed.

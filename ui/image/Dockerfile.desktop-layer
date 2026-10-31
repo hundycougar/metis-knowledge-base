@@ -1,0 +1,3 @@
+# Metis desktop view (beta) — 2026-10-31. Adds the /desktop alternate UI on top of grooming-20261030.
+FROM metis-ui-test:grooming-20261030
+COPY src/ /app/src/personal_assistant_api/

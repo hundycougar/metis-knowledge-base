@@ -146,6 +146,10 @@ def _mount_data(app: FastAPI, settings: MetisUiSettings) -> None:
 
     app.include_router(attachments_router, prefix="/api/plugins/personal-assistant")
     app.include_router(plugin_api.router, prefix="/api/plugins/personal-assistant")
+    # Desktop view (/desktop): a few extra read-only routes, behind the same middleware.
+    from personal_assistant_api.metis_desktop import router as desktop_router
+
+    app.include_router(desktop_router, prefix="/api/plugins/personal-assistant/desktop")
 
 
 def _page(title: str, body: str, *, register_worker: bool) -> str:
@@ -219,7 +223,10 @@ def _app_page(fixtures: bool) -> str:
     body = f"""
 <header class="metis-topbar">
   <strong>Metis</strong>
-  <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  <span style="display:flex;align-items:center;gap:0.75rem">
+    <a href="/desktop" title="Open the desktop view (beta)" style="font-size:0.875rem;color:inherit;opacity:0.8">Desktop view <small style="font-size:0.7rem;border:1px solid currentColor;border-radius:0.25rem;padding:0 0.2rem">beta</small></a>
+    <form method="post" action="/logout"><button type="submit">Log out</button></form>
+  </span>
 </header>
 {banner}
 <div id="root"></div>
@@ -281,6 +288,7 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
     _require_file(plugin_dir() / "dist" / "editor.js", "Metis editor bundle")
     _require_file(vendor_dir() / "react.production.min.js", "React")
     _require_file(vendor_dir() / "react-dom.production.min.js", "React DOM")
+    _require_file(_STATIC / "desktop" / "index.html", "Metis desktop view")
 
     app = FastAPI(title="Metis", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
@@ -303,7 +311,7 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
                 token, settings.secret, now=now, username=settings.username
             )
         if payload is None:
-            if _wants_document(request) and path == "/":
+            if _wants_document(request) and path in {"/", "/desktop", "/desktop/"}:
                 return RedirectResponse("/login", status_code=303)
             return JSONResponse({"detail": "Authentication required"}, status_code=401)
         unsafe = request.method in {"POST", "PUT", "PATCH", "DELETE"}
@@ -380,6 +388,13 @@ def create_app(settings: MetisUiSettings) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def home() -> HTMLResponse:
         return HTMLResponse(_app_page(settings.fixtures), headers={"Cache-Control": "no-store"})
+
+    @app.get("/desktop", response_class=HTMLResponse)
+    @app.get("/desktop/", response_class=HTMLResponse)
+    def desktop() -> HTMLResponse:
+        """The alternate windowed "desktop" view (beta); same session, same API as /."""
+        page = (_STATIC / "desktop" / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
     @app.get("/manifest.webmanifest")
     def manifest() -> FileResponse:

@@ -1,0 +1,31 @@
+
+/* ---------- desktop (live data) additions ---------- */
+.beta{font-size:10px;font-weight:600;letter-spacing:.04em;padding:1px 7px;border:1px solid rgba(var(--warn-rgb),.38);color:var(--warn);border-radius:999px;background:rgba(var(--warn-rgb),.1);vertical-align:middle}
+#launcher .lhead a.classic{margin-left:auto;font-size:12px;color:var(--dim);text-decoration:none;padding:5px 9px;border:1px solid var(--line);border-radius:8px;white-space:nowrap;align-self:center}
+#launcher .lhead a.classic:hover{color:var(--text);background:var(--hover)}
+.toast.terr{border-color:rgba(255,107,107,.55);color:#ffb3b3}
+#authGone{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#authGone>div{background:var(--win-solid);border:1px solid var(--line2);border-radius:14px;padding:22px 26px;text-align:center;color:var(--text);max-width:320px}
+#authGone p{color:var(--dim);margin:8px 0 16px}
+#authGone a{text-decoration:none;display:inline-flex;align-items:center}
+.t-concept{color:#7fd4ff}.t-fact{color:#aab4c8}.t-area{color:#c49bff}.t-more{color:#8a90a6}
+.loading{color:var(--faint);padding:14px 4px;font-size:12.5px;animation:pulse 1.4s ease-in-out infinite}
+.empty.err{color:var(--warn)}
+.dot.bad{background:#ff6b6b;box-shadow:0 0 0 3px rgba(255,107,107,.18)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(var(--warn-rgb),.18)}
+.dot.idle{background:var(--faint);box-shadow:none}
+.btn.arm{border-color:var(--warn)!important;color:var(--warn)!important}
+.card .clip3{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
+.card .chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.card select.into{height:28px;border-radius:7px;background:var(--win-solid);color:var(--text);border:1px solid var(--line2);padding:0 6px;max-width:200px}
+.tq{width:100%;height:30px;margin:8px 0 6px;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:rgba(0,0,0,.2);color:var(--text);font:inherit;font-size:13px}
+.jobs2 table{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:6px}
+.jobs2 th{text-align:left;font-weight:600;color:var(--faint);font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;padding:5px 8px;border-bottom:1px solid var(--line)}
+.jobs2 td{padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.04);white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.jobs2 td.jname{font-weight:600}
+.jobs2 .err{color:#ff6b6b}
+details.digest{margin-top:10px}details.digest summary{cursor:pointer}
+.mm .node.loading .main{animation:pulse 1s ease-in-out infinite}
+.mm .node.morenode .main{stroke-dasharray:3 3}
+.lnk{cursor:pointer}
+.ol.pending{opacity:.6}
