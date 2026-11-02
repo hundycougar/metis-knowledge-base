@@ -502,6 +502,7 @@ body.mobile .nedit[data-mode="split"] .npanes{grid-template-columns:1fr;grid-tem
 .today .tdnav .tddate{width:auto;min-height:28px;height:28px;padding:0 8px;font:12.5px var(--mono);color-scheme:dark;max-width:11rem}
 .today .tdnav .tdrec{font-size:11.5px;margin-left:4px}
 .today .tdnav [hidden]{display:none!important}
+.cal .ev .att{margin-left:10px;font-size:12px;color:var(--dim);white-space:nowrap;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 </style>
 </head>
 <body data-theme="hub">
@@ -1906,6 +1907,13 @@ const track=list=>{list.forEach(t=>TASKS_BY_ID.set(t.id,t));return list;};
 function onBus(names,fn){names.forEach(n=>bus.addEventListener(n,fn));return()=>names.forEach(n=>bus.removeEventListener(n,fn));}
 
 /* ================= today ================= */
+// Meetings can be marked attended on the same days the notes box can be edited: post-cutover days with a daily record,
+// and today (classic Daily shows the box whenever the day is editable). Read-only days keep the plain "✓ attended" text.
+const canEditDay=d=>!!d&&!!d.editable&&(!!d.exists||d.date===todayISO());
+function attCell(m,i,can){
+  if(!can)return m.attended===true?' <span class="faint">✓ attended</span>':'';
+  return ` <label class="att" title="Did you attend this meeting?"><input type="checkbox" class="cb" data-att="${i}" ${m.attended===true?'checked':''} aria-label="Attended ${esc(m.title)}"> attended</label>`;
+}
 /* Day navigation (2026-10-31): ◀ / date / ▶ / today, like the classic Daily page (localDay). The window follows the
    current day (sel=null) until another day is picked; the 5-minute refresh re-reads the selected day. Other days are
    read with GET /daily?date= only (read-only server-side): nothing here creates a daily record for them. */
@@ -1927,6 +1935,7 @@ function buildToday(body,w){
     <div class="tdA">${loadingHTML}</div><div class="tdN" hidden></div><div class="tdB"></div></div>`);body.appendChild(root);wireTasks(root);
   const A=$('.tdA',root),B=$('.tdB',root),dn=dailyNotes($('.tdN',root)),di=$('.tddate',root),tb=$('[data-day="today"]',root),rec=$('.tdrec',root);
   let busy=false,again=false,sel=null,DATES=null;   // sel: null = follow today; else the picked YYYY-MM-DD
+  let MT={day:null,list:[]};                           // meetings as last drawn (for the attended checkboxes)
   const cur=()=>sel||todayISO();
   const loadDates=()=>cached('daily-dates',300000,()=>get('/daily/dates')).then(r=>{DATES=new Set(r.dates||[]);}).catch(()=>{});
   const head=()=>{const d=cur(),t=d===todayISO();di.value=d;tb.hidden=t;
@@ -1947,8 +1956,9 @@ function buildToday(body,w){
       const nowHM=new Date().toLocaleTimeString('en-GB',{timeZone:TZ,hour:'2-digit',minute:'2-digit'}),past=want<todayISO();
       const when=isT?'today':'on '+dayLabel(want);
       dn.load(d);
+      const canAtt=canEditDay(d);MT={day:want,list:mt};
       A.innerHTML=`<div class="hero"><div class="sun" aria-hidden="true"></div><div><div class="date">${esc(fmtDate(dayDate(want)))}</div><div class="wx">${isT?`${wx&&wx.available?wxLine(wx):'<span class="faint" title="'+esc(wx&&wx.reason||'weather unavailable')+'">weather unavailable</span>'} · <span class="faint">${esc(fmtClock())} CT</span>`:`<span class="faint">${past?'a past day':'an upcoming day'}${d.exists?'':' · no daily record'}${d.legacy_markdown?' · pre-cutover, read-only':''}</span> · <span class="lnk" data-day="today">back to today</span>`}</div>${d.one_thing?`<div class="wx">one thing: ${esc(trunc(pick(d.one_thing),120))}</div>`:''}</div></div>
-       <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map(m=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const gone=past||(isT&&hm&&hm<nowHM);return `<div class="ev${gone?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${m.attended?' <span class="faint">✓ attended</span>':''}</span></div>`;}).join('')}</div>`:`<div class="faint">${d.legacy_markdown?'meetings for pre-cutover days are in the saved Daily View below':'no meetings '+esc(when)}</div>`}`;
+       <h3 class="sec">Calendar</h3>${mt.length?`<div class="cal">${mt.map((m,i)=>{const hm=(String(m.time||'').match(/\d{1,2}:\d{2}/)||[''])[0].padStart(5,'0');const gone=past||(isT&&hm&&hm<nowHM);return `<div class="ev${gone?' past':''}"><span class="tm">${esc(m.time||'—')}</span><span>${m.document_id?`<span class="lnk" data-open="note:${esc(m.document_id)}">${esc(m.title)}</span>`:esc(m.title)} ${m.is_work?'<span class="chip">work</span>':''}${attCell(m,i,canAtt)}</span></div>`;}).join('')}</div>`:`<div class="faint">${d.legacy_markdown?'meetings for pre-cutover days are in the saved Daily View below':'no meetings '+esc(when)}</div>`}`;
       B.innerHTML=`${pr.length?`<h3 class="sec">Priorities${isT?'':' <span class="faint">· snapshot for '+esc(dayLabel(want))+', done-state is live</span>'}</h3><div class="rows prio">${pr.slice(0,8).map(p=>p&&p.id?prioRow(p):`<div class="row"><span class="tt">${esc(pick(p))}</span></div>`).join('')}</div>`:(isT?'':`<h3 class="sec">Priorities</h3><div class="faint">no priorities snapshot ${esc(when)}</div>`)}
        ${isT?`<h3 class="sec">Due today · ${tk.length}</h3><div class="rows">${tk.slice(0,12).map(t=>taskRow(t)).join('')||'<div class="faint">nothing due today</div>'}</div>
        ${tk.length>12?`<div class="faint" style="margin-top:4px"><span class="lnk" data-openapp="tasks">${tk.length-12} more in Tasks →</span></div>`:''}
@@ -1977,6 +1987,22 @@ function buildToday(body,w){
   root.addEventListener('click',e=>{const a=e.target.closest('[data-openapp]');if(a)openWin(a.dataset.openapp);if(e.target.closest('[data-act="retry"]')){invalidate('daily');draw();}
     const b=e.target.closest('[data-day]');if(b){const k=b.dataset.day;goDay(k==='today'?todayISO():shiftDay(cur(),k==='prev'?-1:1));}});
   di.addEventListener('change',()=>{if(di.value)goDay(di.value);else di.value=cur();});
+  // Attended checkbox: classic DailyMeeting's toggleAttended -> PUT /daily/attended {date,title,attended,manual,is_work}
+  // (harness op daily meeting_attended -> DailyViewService.set_attended, audited; creates the meeting's MEETING note on
+  // first use, as in classic). The day is re-read first so a read-only / no-record day or a meeting that has gone is
+  // never written. Unchecking sets attended=false, so it is reversible like the priorities checkbox.
+  root.addEventListener('change',async e=>{const c=e.target.closest('[data-att]');if(!c)return;
+    const dd=MT.day,m=MT.list[+c.dataset.att],val=c.checked;c.disabled=true;
+    try{
+      if(!m||!dd)throw new Error('meeting not found');
+      const f=await get('/daily?date='+encodeURIComponent(dd));
+      if(!canEditDay(f))throw new Error('meetings on '+dd+' are read-only here');
+      const now=(f.meetings||[]).find(x=>x.key===m.key);
+      if(!now)throw new Error('“'+m.title+'” is no longer on '+dd);
+      await put('/daily/attended',{date:dd,title:now.title,attended:val,manual:!!now.manual,is_work:!!now.is_work});
+      toast(val?'Marked attended':'Marked not attended');
+    }catch(err){c.checked=!val;toast('Not saved: '+(err.message||err),'err');}
+    finally{c.disabled=false;invalidate('daily');draw();}});
   head();draw();const t=setInterval(()=>{invalidate('daily','wx');draw();},300000);
   const un=onBus(['tasks','inbox','counts-changed','refresh'],draw);
   return{destroy:()=>{un();clearInterval(t);dn.destroy();},dirty:dn.dirty,flush:dn.flush,goDay,get day(){return cur();},onReopen:a=>{if(DAY_RE.test(String(a||'')))goDay(a);}};
