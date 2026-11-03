@@ -172,9 +172,10 @@
     if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
     return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
   }
-  function uploadFile(path, file, fields, onProgress) {
+  function uploadFile(path, file, fields, onProgress, maxBytes) {
+    const cap = maxBytes || MAX_UPLOAD_BYTES;
     return new Promise(function (resolve, reject) {
-      if (file.size > MAX_UPLOAD_BYTES) return reject(new Error(file.name + " is larger than 150 MB"));
+      if (file.size > cap) return reject(new Error(file.name + " is larger than " + Math.round(cap / 1048576) + " MB"));
       if (!file.size) return reject(new Error(file.name + " is empty"));
       const x = new XMLHttpRequest();
       x.open("POST", API + path);
@@ -2554,6 +2555,235 @@
   }
 
 
+  // ---------------------------------------------------------------- Activity
+  // Workouts, steps, sleep and weight. Quick log ("11 push-ups"), edit/delete, the steps goal
+  // that decides streak days, and the Samsung Health export upload (idempotent import).
+  const ACT_MAX_UPLOAD = 300 * 1024 * 1024;
+  function actMiles(m) { return m == null ? "" : (m / 1609.344).toFixed(m < 16093 ? 2 : 1) + " mi"; }
+  function actLb(kg) { return kg == null ? "" : (kg * 2.20462).toFixed(1) + " lb"; }
+  function actDur(s) {
+    if (!s) return "";
+    const m = Math.round(s / 60);
+    if (s < 120) return s + " s";
+    return m >= 60 ? Math.floor(m / 60) + " h " + (m % 60 ? (m % 60) + " min" : "") : m + " min";
+  }
+  function actSleep(min) { return min == null ? "—" : Math.floor(min / 60) + "h " + String(min % 60).padStart(2, "0") + "m"; }
+  function actAmount(a) {
+    return [a.sets && a.reps ? a.sets + " × " + a.reps : (a.reps ? a.reps + " reps" : null),
+      a.duration_s ? actDur(a.duration_s) : null, a.distance_m ? actMiles(a.distance_m) : null,
+      a.avg_hr ? a.avg_hr + " bpm" : null].filter(Boolean).join(" · ");
+  }
+  function actTodayISO() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  }
+  function ActCard(props) {
+    return h("div", { className: "metis-pane", style: { minHeight: 0, padding: ".9rem 1rem", gap: ".25rem" } },
+      h("div", { className: "text-xs text-muted-foreground" }, props.title),
+      h("div", { className: "text-2xl font-semibold" }, props.value),
+      props.sub ? h("div", { className: "text-xs text-muted-foreground" }, props.sub) : null);
+  }
+  function ActStepsChart(props) {
+    const pts = props.points || [], goal = props.goal || 8000;
+    const max = Math.max(goal * 1.15, ...pts.map(function (p) { return p.steps || 0; }));
+    const W = 600, H = 140, bw = W / Math.max(pts.length, 1);
+    const y = function (v) { return H - (v / max) * (H - 10); };
+    return h("svg", { viewBox: "0 0 " + W + " " + (H + 16), style: { width: "100%", height: "auto" }, role: "img",
+      "aria-label": "Steps for the last 30 days" },
+      pts.map(function (p, i) {
+        const v = p.steps || 0;
+        return h("g", { key: p.date },
+          h("rect", { x: i * bw + 2, y: y(v), width: bw - 4, height: H - y(v), rx: 2,
+            fill: p.qualifies ? "rgba(34,197,94,.75)" : "rgba(127,127,127,.45)" },
+            h("title", null, p.date + ": " + (p.steps == null ? "no data" : p.steps.toLocaleString() + " steps") +
+              (p.workouts ? " · " + p.workouts + " workout" + (p.workouts === 1 ? "" : "s") : ""))),
+          p.workouts ? h("circle", { cx: i * bw + bw / 2, cy: H + 8, r: 3, fill: "rgba(99,102,241,.9)" }) : null);
+      }),
+      h("line", { x1: 0, x2: W, y1: y(goal), y2: y(goal), stroke: "currentColor", strokeDasharray: "4 4", opacity: 0.5 }),
+      h("text", { x: W - 4, y: y(goal) - 4, textAnchor: "end", fontSize: 11, fill: "currentColor", opacity: 0.7 },
+        "goal " + goal.toLocaleString()));
+  }
+  function ActWeightChart(props) {
+    const pts = props.points || [];
+    if (pts.length < 2) return h("p", { className: "text-xs text-muted-foreground" },
+      pts.length ? "One weighing so far: " + actLb(pts[0].weight_kg) + " on " + shortDate(pts[0].date) + "." : "No weight data yet (comes from Samsung Health).");
+    const vals = pts.map(function (p) { return p.weight_kg; });
+    const lo = Math.min.apply(null, vals) - 0.5, hi = Math.max.apply(null, vals) + 0.5;
+    const W = 600, H = 100;
+    const t0 = new Date(pts[0].date).getTime(), t1 = new Date(pts[pts.length - 1].date).getTime() || t0 + 1;
+    const xy = pts.map(function (p) {
+      return [((new Date(p.date).getTime() - t0) / Math.max(t1 - t0, 1)) * (W - 20) + 10, H - ((p.weight_kg - lo) / (hi - lo)) * (H - 10) - 5];
+    });
+    return h("svg", { viewBox: "0 0 " + W + " " + H, style: { width: "100%", height: "auto" }, role: "img", "aria-label": "Weight, last 90 days" },
+      h("polyline", { points: xy.map(function (p) { return p.join(","); }).join(" "), fill: "none", stroke: "rgba(99,102,241,.9)", strokeWidth: 2 }),
+      xy.map(function (p, i) { return h("circle", { key: i, cx: p[0], cy: p[1], r: 3, fill: "rgba(99,102,241,.9)" }, h("title", null, pts[i].date + ": " + actLb(pts[i].weight_kg))); }));
+  }
+  function ActImportReport(props) {
+    const r = props.report;
+    if (!r) return null;
+    if (r.skipped) return h(Notice, { text: "Already imported " + (r.previous && r.previous.imported_at ? new Date(r.previous.imported_at).toLocaleString() : "") + ": this exact file was imported before, so nothing changed. Tick “import again” to re-apply it (still no duplicates)." });
+    const files = r.files || {};
+    const unknown = Object.keys(r.unknown_exercise_types || {});
+    const rejected = Object.keys(r.rejected_rows || {});
+    return h("div", { className: "text-xs space-y-1", "data-testid": "act-import-report" },
+      h("div", { className: "font-medium text-sm" }, "Imported " + (r.file || "") + (r.forced ? " (again)" : "")),
+      h("div", null, (r.workouts_added || 0) + " new workouts, " + (r.days_added || 0) + " new days" +
+        " (file had " + (r.workouts_in_file || 0) + " workouts over " + (r.days_in_file || 0) + " days" +
+        (r.first_day ? ", " + shortDate(r.first_day) + " – " + shortDate(r.last_day) : "") + "; existing rows updated, none duplicated)"),
+      h("div", { className: "text-muted-foreground" }, "Rows read: " + Object.keys(files).map(function (k) { return k.replace("_", " ") + " " + files[k]; }).join(", ")),
+      rejected.length ? h("div", { className: "text-muted-foreground" }, "Skipped unusable rows: " + rejected.map(function (k) { return k + " " + r.rejected_rows[k]; }).join(", ")) : null,
+      unknown.length ? h("div", null, "Unrecognised exercise type codes (saved as “other”): " + unknown.map(function (k) { return k + " ×" + r.unknown_exercise_types[k]; }).join(", ")) : null,
+      (r.unrecognised || []).length ? h("details", null,
+        h("summary", { style: { cursor: "pointer" } }, r.unrecognised.length + " file" + (r.unrecognised.length === 1 ? "" : "s") + " not used (not tracked yet)"),
+        h("div", { className: "text-muted-foreground", style: { maxHeight: "8rem", overflowY: "auto" } },
+          r.unrecognised.map(function (u) { return u.type; }).join(", "))) : null);
+  }
+  function Activity() {
+    const [data, setData] = React.useState(null);
+    const [err, setErr] = React.useState("");
+    const [msg, setMsg] = React.useState("");
+    const [line, setLine] = React.useState("");
+    const [day, setDay] = React.useState(actTodayISO());
+    const [editing, setEditing] = React.useState(null);
+    const [goal, setGoal] = React.useState("");
+    const [upload, setUpload] = React.useState(null);
+    const [report, setReport] = React.useState(null);
+    const [force, setForce] = React.useState(false);
+    const [drag, setDrag] = React.useState(false);
+    const fileRef = React.useRef(null);
+    function load() {
+      setErr("");
+      return api("/activity/summary").then(function (d) { setData(d); setGoal(String(d.steps_goal)); })
+        .catch(function (e) { setErr(e.message); });
+    }
+    React.useEffect(function () { load(); }, []);
+    function log(e) {
+      e.preventDefault();
+      if (!line.trim()) return;
+      setErr(""); setMsg("");
+      post("/activity/log", { text: line, activity_date: day }).then(function (r) {
+        setLine(""); setMsg("Logged " + r.label + (actAmount(r) ? ": " + actAmount(r) : "") + (r.activity_date !== actTodayISO() ? " on " + shortDate(r.activity_date) : ""));
+        load();
+      }).catch(function (e2) { setErr(e2.message); });
+    }
+    function saveEdit() {
+      const v = editing;
+      setErr("");
+      api("/activity/" + v.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        activity_type: v.activity_type, activity_date: v.activity_date, reps: v.reps === "" ? null : v.reps,
+        sets: v.sets === "" ? null : v.sets, duration_s: v.minutes === "" ? null : Math.round(parseFloat(v.minutes) * 60), notes: v.notes || null }) })
+        .then(function () { setEditing(null); setMsg("Saved."); load(); }).catch(function (e) { setErr(e.message); });
+    }
+    function remove(a) {
+      if (!window.confirm("Delete " + a.label + " (" + (actAmount(a) || "no amount") + ") on " + shortDate(a.activity_date) + "?")) return;
+      setErr("");
+      api("/activity/" + a.id, { method: "DELETE" }).then(function () { setMsg("Deleted."); load(); }).catch(function (e) { setErr(e.message); });
+    }
+    function saveGoal() {
+      const n = parseInt(goal, 10);
+      if (!n || n < 500 || n > 100000) { setErr("Steps goal must be between 500 and 100,000"); return; }
+      if (n === data.steps_goal) return;
+      if (!window.confirm("Change the daily steps goal from " + data.steps_goal.toLocaleString() + " to " + n.toLocaleString() + "? Streaks are recalculated with the new goal.")) return;
+      api("/activity/goal", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps_goal: n }) })
+        .then(function () { setMsg("Steps goal is now " + n.toLocaleString() + "."); load(); }).catch(function (e) { setErr(e.message); });
+    }
+    function sendZip(files) {
+      const f = files && files[0];
+      if (!f) return;
+      if (!/\.zip$/i.test(f.name)) { setErr("Choose the Samsung Health export .zip"); return; }
+      setErr(""); setReport(null); setUpload({ name: f.name, pct: 0 });
+      uploadFile("/activity/upload", f, { force: force ? "1" : null }, function (p) { setUpload({ name: f.name, pct: p }); }, ACT_MAX_UPLOAD)
+        .then(function (r) { setUpload(null); setReport(r); setForce(false); load(); })
+        .catch(function (e) { setUpload(null); setErr(e.message); })
+        .then(function () { if (fileRef.current) fileRef.current.value = ""; });
+    }
+    if (!data) return h("div", { className: "space-y-3" }, h("h2", { className: "text-lg font-semibold" }, "Activity"),
+      err ? h(Notice, { text: err, error: true }) : h("p", { className: "text-sm text-muted-foreground" }, "Loading…"));
+    const t = data.today || {}, m = t.metrics || {}, wk = data.week || {}, st = data.streak || {};
+    const weights = data.weight_90d || [];
+    const lastW = weights.length ? weights[weights.length - 1] : null;
+    const firstW = weights.length > 1 ? weights[0] : null;
+    const li = data.last_import;
+    return h("div", { className: "space-y-4", "data-testid": "activity-tab" },
+      h("div", { className: "flex items-center gap-2 flex-wrap" },
+        h("h2", { className: "text-lg font-semibold mr-2" }, "Activity"),
+        h("span", { className: "text-xs text-muted-foreground" }, new Date(data.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })),
+        h("button", { className: btnCls, type: "button", onClick: load }, "Refresh")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(10rem,1fr))", gap: ".75rem" } },
+        h(ActCard, { title: "Today", value: (t.activities || []).length + " workout" + ((t.activities || []).length === 1 ? "" : "s"),
+          sub: (m.steps != null ? m.steps.toLocaleString() + " / " + data.steps_goal.toLocaleString() + " steps" : "no steps yet") + " · sleep " + actSleep(m.sleep_minutes) }),
+        h(ActCard, { title: "This week (" + shortDate(wk.start) + " – " + shortDate(wk.end) + ")", value: (wk.active_days || 0) + " / 7 active days",
+          sub: (wk.workouts || 0) + " workouts" + (wk.steps_avg != null ? " · avg " + wk.steps_avg.toLocaleString() + " steps" : "") }),
+        h(ActCard, { title: "Streak", value: (st.current || 0) + " day" + (st.current === 1 ? "" : "s"),
+          sub: "best " + (st.best_365d || 0) + " · " + (t.qualifies ? "today counts ✓" : "today not yet") }),
+        h(ActCard, { title: "Weight", value: lastW ? actLb(lastW.weight_kg) : "—",
+          sub: lastW ? shortDate(lastW.date) + (firstW ? " · " + ((lastW.weight_kg - firstW.weight_kg) * 2.20462 >= 0 ? "+" : "") + ((lastW.weight_kg - firstW.weight_kg) * 2.20462).toFixed(1) + " lb in 90 days" : "") : "from Samsung Health" })),
+      h("form", { className: "flex items-center gap-2 flex-wrap", onSubmit: log },
+        h("input", { className: inputCls, style: { flex: "1 1 16rem", width: "auto" }, value: line, placeholder: "Log a workout: 11 push-ups · 3x12 squats · ran 5k in 28 min · 45 min walk",
+          "aria-label": "Log a workout", onChange: function (e) { setLine(e.target.value); } }),
+        h("input", { className: btnCls, type: "date", value: day, max: actTodayISO(), "aria-label": "Workout date", onChange: function (e) { setDay(e.target.value || actTodayISO()); } }),
+        h("button", { className: primaryCls, type: "submit", disabled: !line.trim() }, "Log")),
+      err ? h(Notice, { text: err, error: true }) : null,
+      msg ? h(Notice, { text: msg }) : null,
+      h("div", { className: "metis-pane", style: { minHeight: 0 } },
+        h("div", { className: "flex items-center justify-between" }, h("div", { className: "text-sm font-medium" }, "Steps, last 30 days"),
+          h("div", { className: "text-xs text-muted-foreground" }, "green = streak day (" + st.rule + ") · dot = workout")),
+        h(ActStepsChart, { points: data.steps_30d, goal: data.steps_goal })),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(18rem,1fr))", gap: ".75rem" } },
+        h("div", { className: "metis-task-table" },
+          h("div", { className: "metis-group-header" }, h("span", null, "Last 30 days by activity"), h("span", null, "sessions · total")),
+          (data.totals_30d || []).length ? data.totals_30d.map(function (r) {
+            return h("div", { key: r.activity_type, className: "metis-task-row", style: { cursor: "default" } },
+              h("div", { className: "text-sm font-medium", style: { flex: 1 } }, r.label),
+              h("div", { className: "text-sm text-muted-foreground" }, r.sessions + " · " + [r.reps ? r.reps.toLocaleString() + " reps" : null, r.duration_s ? actDur(r.duration_s) : null, r.distance_m ? actMiles(r.distance_m) : null].filter(Boolean).join(" · ")));
+          }) : h("div", { className: "metis-task-row text-sm text-muted-foreground", style: { cursor: "default" } }, "Nothing logged in the last 30 days.")),
+        h("div", { className: "metis-pane", style: { minHeight: 0 } }, h("div", { className: "text-sm font-medium" }, "Weight, last 90 days"), h(ActWeightChart, { points: weights }))),
+      h("div", { className: "metis-task-table" },
+        h("div", { className: "metis-group-header" }, "Recent workouts"),
+        (data.recent || []).length ? data.recent.map(function (a) {
+          if (editing && editing.id === a.id) {
+            const set = function (k) { return function (e) { const o = Object.assign({}, editing); o[k] = e.target.value; setEditing(o); }; };
+            return h("div", { key: a.id, className: "metis-task-row", style: { cursor: "default", flexWrap: "wrap", gap: ".4rem" } },
+              h("input", { className: inputCls, style: { width: "9rem" }, type: "date", value: editing.activity_date, onChange: set("activity_date"), "aria-label": "Date" }),
+              h("input", { className: inputCls, style: { width: "9rem" }, value: editing.activity_type, onChange: set("activity_type"), "aria-label": "Activity" }),
+              h("input", { className: inputCls, style: { width: "5rem" }, type: "number", min: 0, placeholder: "sets", value: editing.sets, onChange: set("sets"), "aria-label": "Sets" }),
+              h("input", { className: inputCls, style: { width: "5rem" }, type: "number", min: 0, placeholder: "reps", value: editing.reps, onChange: set("reps"), "aria-label": "Reps" }),
+              h("input", { className: inputCls, style: { width: "6rem" }, type: "number", min: 0, step: "any", placeholder: "minutes", value: editing.minutes, onChange: set("minutes"), "aria-label": "Minutes" }),
+              h("input", { className: inputCls, style: { flex: 1, minWidth: "8rem" }, placeholder: "notes", value: editing.notes, onChange: set("notes"), "aria-label": "Notes" }),
+              h("button", { className: primaryCls, type: "button", onClick: saveEdit }, "Save"),
+              h("button", { className: btnCls, type: "button", onClick: function () { setEditing(null); } }, "Cancel"));
+          }
+          return h("div", { key: a.id, className: "metis-task-row", style: { cursor: "default" } },
+            h("div", { className: "text-sm text-muted-foreground", style: { minWidth: "4.5rem" } }, shortDate(a.activity_date)),
+            h("div", { className: "text-sm font-medium", style: { minWidth: "8rem" } }, a.label),
+            h("div", { className: "text-sm", style: { flex: 1 } }, actAmount(a), a.notes ? h("span", { className: "text-xs text-muted-foreground" }, " — " + a.notes) : null),
+            a.source !== "manual" ? h("span", { className: "metis-badge" }, a.source === "samsung_health" ? "Samsung" : a.source) : null,
+            h("button", { className: "rounded-md border px-2 py-0.5 text-xs", type: "button", onClick: function () {
+              setEditing({ id: a.id, activity_type: a.activity_type, activity_date: a.activity_date, reps: a.reps == null ? "" : String(a.reps),
+                sets: a.sets == null ? "" : String(a.sets), minutes: a.duration_s ? String(Math.round(a.duration_s / 6) / 10) : "", notes: a.notes || "" });
+            } }, "Edit"),
+            h("button", { className: "rounded-md border px-2 py-0.5 text-xs", type: "button", onClick: function () { remove(a); } }, "Delete"));
+        }) : h("div", { className: "metis-task-row text-sm text-muted-foreground", style: { cursor: "default" } }, "No workouts yet. Log one above or upload a Samsung Health export.")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(18rem,1fr))", gap: ".75rem" } },
+        h("div", Object.assign({ className: "metis-pane", style: Object.assign({ minHeight: 0 }, drag ? dropOn : {}) }, dropProps(setDrag, sendZip)),
+          h("div", { className: "text-sm font-medium" }, "Samsung Health import"),
+          h("p", { className: "text-xs text-muted-foreground" }, "In Samsung Health: Settings → Download personal data. Upload or drop the .zip here; it is kept in the import folder and imported straight away. Re-uploading the same or an overlapping export never duplicates anything."),
+          h("div", { className: "flex items-center gap-2 flex-wrap" },
+            h("input", { ref: fileRef, type: "file", accept: ".zip,application/zip", "aria-label": "Samsung Health export zip", className: "text-sm",
+              disabled: !!upload, onChange: function (e) { sendZip(e.target.files); } }),
+            h("label", { className: "text-xs flex items-center gap-1" }, h("input", { type: "checkbox", checked: force, onChange: function (e) { setForce(e.target.checked); } }), "import again if already imported")),
+          upload ? h(Notice, { text: "Uploading " + upload.name + "… " + Math.round(upload.pct * 100) + "%" + (upload.pct >= 1 ? " (importing)" : "") }) : null,
+          h(ActImportReport, { report: report }),
+          li && !report ? h("p", { className: "text-xs text-muted-foreground" }, "Last import: " + li.file_name + ", " + new Date(li.imported_at).toLocaleString()) : null),
+        h("div", { className: "metis-pane", style: { minHeight: 0 } },
+          h("div", { className: "text-sm font-medium" }, "Daily steps goal"),
+          h("p", { className: "text-xs text-muted-foreground" }, "A day counts toward the streak if it has any workout, or at least this many steps."),
+          h("div", { className: "flex items-center gap-2" },
+            h("input", { className: inputCls, style: { width: "8rem" }, type: "number", min: 500, max: 100000, step: 500, value: goal, "aria-label": "Daily steps goal",
+              onChange: function (e) { setGoal(e.target.value); } }),
+            h("button", { className: btnCls, type: "button", disabled: String(data.steps_goal) === goal, onClick: saveGoal }, "Save goal")))));
+  }
+
+
   // ---------------------------------------------------------------- Daily (Wave 2)
   // The Daily View inside Metis: the morning priorities snapshot (done-state live), James's
   // notes, today's meetings each with their own notes (MEETING documents), promote-to-task,
@@ -2804,7 +3034,7 @@
     }
     React.useEffect(loadCounts, []);
     const tabs = [["daily", "Daily"], ["today", "Today"], ["tasks", "Tasks"], ["review", "Review" + (pending ? " (" + pending + ")" : "")],
-                  ["memories", "Memories"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
+                  ["memories", "Memories"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
     return h("div", { className: "space-y-4 metis-root" },
       h("div", null,
         h("h1", { className: "text-xl font-semibold" }, "Metis"),
@@ -2821,6 +3051,7 @@
       view === "people" ? h(People, { key: "p" + nonce, onOpenMap: function (node) { setMapCenter(node); setView("map"); } }) : null,
       view === "map" ? h(MindMap, { key: "m" + (mapCenter || ""), initialCenter: mapCenter }) : null,
       view === "travel" ? h(Travel, null) : null,
+      view === "activity" ? h(Activity, null) : null,
       view === "knowledge" ? h(Knowledge, null) : null,
       view === "daily" ? h(Daily, null) : null,
       view === "health" ? h(Health, null) : null,

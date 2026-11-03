@@ -54,7 +54,11 @@ services:
       CAPTURE_S3_PREFIX: ${CAPTURE_S3_PREFIX:-captures/}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Samsung Health export zips uploaded in Metis (Activity tab / Desktop window) land here;
+      # assistant.exercise.import_samsung reads them (the Metis UI container mounts it read-write).
+      ACTIVITY_IMPORT_DIR: /imports/samsung
     volumes:
+      - ${METIS_SAMSUNG_IMPORT_HOST_DIR:-/home/box/metis/personal-assistant-design/var/imports/samsung}:/imports/samsung:ro
       - ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}:/run/metis-exports
       - ${METIS_PLUGIN_IMAGE_HOST_DIR:-/home/ubuntu/.hermes/plugins/personal-assistant/dashboard/images}:/run/metis-plugin-images:ro
       # Read-only Gmail tokens for assistant.email.search/get (never written back).
@@ -109,7 +113,11 @@ services:
       CAPTURE_S3_PREFIX: ${CAPTURE_S3_PREFIX:-captures/}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Samsung Health export zips uploaded in Metis (Activity tab / Desktop window) land here;
+      # assistant.exercise.import_samsung reads them (the Metis UI container mounts it read-write).
+      ACTIVITY_IMPORT_DIR: /imports/samsung
     volumes:
+      - ${METIS_SAMSUNG_IMPORT_HOST_DIR:-/home/box/metis/personal-assistant-design/var/imports/samsung}:/imports/samsung:ro
       - ${METIS_MCP_TOKENS_HOST_DIR:-/home/box/metis/secrets/mcp-http}:/run/metis-mcp:ro
       - ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}:/run/metis-exports
       - ${METIS_PLUGIN_IMAGE_HOST_DIR:-/home/ubuntu/.hermes/plugins/personal-assistant/dashboard/images}:/run/metis-plugin-images:ro

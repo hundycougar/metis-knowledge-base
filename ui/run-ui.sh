@@ -15,6 +15,11 @@
 # 2026-10-31 phase 3 (desktop note editing): image metis-ui-test:notes-edit-20261031. Rollback: cp run-ui.sh.pre-notes-edit-20261031 run-ui.sh && bash run-ui.sh
 # 2026-10-31 (dailynote): image metis-ui-test:dailynote-20261031 = notes-edit image + "Your notes for today" box in the desktop Today window (GET /daily, PUT /daily/notes, POST /daily/refresh). Rollback: cp run-ui.sh.pre-dailynote-20261031 run-ui.sh && bash run-ui.sh
 # 2026-10-31 (priorities): image metis-ui-test:priorities-20261031 = dailynote image + Today-window Priorities get the task-list checkbox (POST /tasks/{id}/complete; uncheck = PATCH /tasks/{id} status READY). Frontend only. Rollback: cp run-ui.sh.pre-priorities-20261031 run-ui.sh && bash run-ui.sh
+# 2026-10-31 (daynav): image metis-ui-test:daynav-20261031 = priorities image + Desktop Today window past-day navigation. Frontend only. Rollback: cp run-ui.sh.pre-daynav-20261031 run-ui.sh && bash run-ui.sh
+# 2026-11-02 (attended): image metis-ui-test:attended-20261102 = daynav image + Desktop Today window meetings get the classic Attended checkbox (PUT /daily/attended). Frontend only. Rollback: cp run-ui.sh.pre-attended-20261102 run-ui.sh && bash run-ui.sh
+# 2026-11-02 (activity): image metis-ui-test:activity-20261102 = attended image + Activity tab / Desktop Activity window
+#   (metis_activity.py, exercise_service.py, samsung_import.py; needs alembic 0036_activity) + read-write Samsung Health
+#   upload dir /imports/samsung (nested over the read-only /imports mount). Rollback: cp run-ui.sh.pre-activity-20261102 run-ui.sh && bash run-ui.sh
 set -e
 docker rm -f metis-ui-test >/dev/null 2>&1 || true
 docker run -d --name metis-ui-test --restart unless-stopped \
@@ -25,6 +30,7 @@ docker run -d --name metis-ui-test --restart unless-stopped \
   -v /home/box/metis/metis-ui-test/hermes/mobile-portal/static/vendor:/vendor:ro \
   -v /home/box/.hermes/plugins/personal-assistant/dashboard/images:/images \
   -v /home/box/metis/personal-assistant-design/var/imports:/imports:ro \
+  -v /home/box/metis/personal-assistant-design/var/imports/samsung:/imports/samsung -e ACTIVITY_IMPORT_DIR=/imports/samsung \
   -v /home/box/metis/logs/cron:/cronlogs:ro -e METIS_CRON_LOG_DIR=/cronlogs \
   -v /var/spool/cron/crontabs:/crontabs:ro -e METIS_CRONTAB=/crontabs/box \
-  metis-ui-test:priorities-20261031 uv run --no-sync python -m personal_assistant_api.metis_ui
+  metis-ui-test:activity-20261102 uv run --no-sync python -m personal_assistant_api.metis_ui

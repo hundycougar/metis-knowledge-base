@@ -38,6 +38,7 @@ from personal_assistant_api.planning_service import PlanningRepository, Planning
 from personal_assistant_api.priority import PlanningContext, priority_presets
 from personal_assistant_api.relationship_service import RelationshipRepository, RelationshipService
 from personal_assistant_api.retrieval_service import RetrievalService
+from personal_assistant_api.exercise_service import ExerciseService
 from personal_assistant_api.travel_service import TravelService
 from personal_assistant_api.triage_service import TriageRepository, TriageService
 from personal_assistant_api.trip_assistant import TripAssistant, metro_for_text
@@ -47,6 +48,13 @@ _TOOL_NAMES = {
     "assistant.decision.review",
     "assistant.travel.city",
     "assistant.travel.debrief",
+    "assistant.exercise.log",
+    "assistant.exercise.list",
+    "assistant.exercise.summary",
+    "assistant.exercise.update",
+    "assistant.exercise.delete",
+    "assistant.exercise.set_steps_goal",
+    "assistant.exercise.import_samsung",
     "assistant.knowledge.pdf",
     "assistant.person.dossier",
     "assistant.knowledge.items",
@@ -117,6 +125,8 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.calendar.agenda",
         "assistant.travel.trips",
         "assistant.travel.city",
+        "assistant.exercise.list",
+        "assistant.exercise.summary",
         "assistant.email.search",
         "assistant.email.get",
         "assistant.daily.get",
@@ -213,6 +223,20 @@ class McpToolService(Protocol):
     def travel_trips(self, start: date, end: date, scope: str | None) -> dict[str, object]: ...
 
     def travel_city(self, city: str) -> dict[str, object]: ...
+
+    def exercise_log(self, text_line: str | None, values: dict[str, object]) -> dict[str, object]: ...
+
+    def exercise_list(self, start: date, end: date) -> dict[str, object]: ...
+
+    def exercise_summary(self, day: date | None) -> dict[str, object]: ...
+
+    def exercise_update(self, activity_id: str, values: dict[str, object]) -> dict[str, object]: ...
+
+    def exercise_delete(self, activity_id: str) -> dict[str, object]: ...
+
+    def exercise_set_steps_goal(self, goal: int) -> dict[str, object]: ...
+
+    def exercise_import_samsung(self, file: str | None, force: bool) -> dict[str, object]: ...
 
     def decision_review(self, item_id: str, values: dict[str, object]) -> dict[str, object]: ...
 
@@ -316,6 +340,32 @@ class ApplicationMcpToolService:
 
     def travel_trips(self, start: date, end: date, scope: str | None) -> dict[str, object]:
         return TravelService(self.core_service.repository.session).trips(start, end, scope)
+
+    def _exercise(self) -> ExerciseService:
+        return ExerciseService(self.core_service.repository.session, self.core_service.actor)
+
+    def exercise_log(self, text_line: str | None, values: dict[str, object]) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._exercise().log(text_line, **values)))
+
+    def exercise_list(self, start: date, end: date) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._exercise().list(start, end)))
+
+    def exercise_summary(self, day: date | None) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._exercise().summary(day)))
+
+    def exercise_update(self, activity_id: str, values: dict[str, object]) -> dict[str, object]:
+        identifier = _parse_identifier(activity_id, "activity_id")
+        return cast(dict[str, object], _json_safe(self._exercise().update(identifier, values)))
+
+    def exercise_delete(self, activity_id: str) -> dict[str, object]:
+        identifier = _parse_identifier(activity_id, "activity_id")
+        return cast(dict[str, object], _json_safe(self._exercise().delete(identifier)))
+
+    def exercise_set_steps_goal(self, goal: int) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._exercise().set_steps_goal(goal)))
+
+    def exercise_import_samsung(self, file: str | None, force: bool) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._exercise().import_file(file, force=force)))
 
     def _trips(self) -> TripAssistant:
         return TripAssistant(
@@ -1225,6 +1275,116 @@ def build_server(
                 city, went_well, follow_ups or [], places or [], end
             )
         )
+
+    @tool(name="assistant.exercise.log")
+    def exercise_log(
+        text: str | None = None,
+        activity_type: str | None = None,
+        reps: int | None = None,
+        sets: int | None = None,
+        duration_minutes: float | None = None,
+        distance_km: float | None = None,
+        date: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Log a workout James did, shown on the Activity tab and counted in his streak.
+
+        text: his words, e.g. "11 push-ups", "3x12 squats", "ran 5k in 28 min", "45 min walk",
+        "60 sec plank"; the activity and amounts are read from it. Or pass the fields:
+        activity_type ("push-ups", "running"...), reps (per set), sets, duration_minutes,
+        distance_km. Fields override what text says. date: YYYY-MM-DD, default today (Central).
+        Needs an amount (reps, sets, duration or distance). Returns the row with its id.
+        """
+        if text is not None:
+            _validate_text(text, "text", maximum_length=200)
+        if notes is not None and len(notes) > 2_000:
+            raise ValidationError("notes must not exceed 2000 characters")
+        values: dict[str, object] = {
+            "activity_type": activity_type,
+            "reps": reps,
+            "sets": sets,
+            "duration_s": round(duration_minutes * 60) if duration_minutes is not None else None,
+            "distance_m": round(distance_km * 1000, 1) if distance_km is not None else None,
+            "activity_date": _parse_day(date),
+            "notes": notes,
+        }
+        return call_service(lambda service: service.exercise_log(text, values))
+
+    @tool(name="assistant.exercise.list")
+    def exercise_list(start: str, end: str) -> dict[str, object]:
+        """James's workouts and daily metrics (steps, sleep, lowest heart rate, weight) by date.
+
+        start, end: YYYY-MM-DD inclusive, at most two years. activities: one row each (manual
+        logs and Samsung Health sessions; source says which). days: one row per day with
+        metrics from his Samsung Health exports.
+        """
+        try:
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+        except ValueError as error:
+            raise ValidationError("start and end must be YYYY-MM-DD") from error
+        return call_service(lambda service: service.exercise_list(first, last))
+
+    @tool(name="assistant.exercise.summary")
+    def exercise_summary(date: str | None = None) -> dict[str, object]:
+        """James's activity at a glance: what the Activity tab shows.
+
+        today (workouts, steps, sleep), this week (Mon-Sun: workouts, active days, steps),
+        streak (current and best: a day with any workout or steps at or above his goal),
+        totals by activity for 30 and 365 days, 30 days of steps, 90 days of weight, and the
+        last Samsung Health import. date: YYYY-MM-DD to view as of, default today.
+        """
+        return call_service(lambda service: service.exercise_summary(_parse_day(date)))
+
+    @tool(name="assistant.exercise.update")
+    def exercise_update(
+        activity_id: str,
+        activity_type: str | None = None,
+        reps: int | None = None,
+        sets: int | None = None,
+        duration_minutes: float | None = None,
+        distance_km: float | None = None,
+        date: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Correct a logged workout (only the fields passed change). activity_id from log/list."""
+        values: dict[str, object] = {}
+        if activity_type is not None:
+            values["activity_type"] = activity_type
+        if reps is not None:
+            values["reps"] = reps
+        if sets is not None:
+            values["sets"] = sets
+        if duration_minutes is not None:
+            values["duration_s"] = round(duration_minutes * 60)
+        if distance_km is not None:
+            values["distance_m"] = round(distance_km * 1000, 1)
+        if date is not None:
+            values["activity_date"] = _parse_day(date)
+        if notes is not None:
+            values["notes"] = notes
+        return call_service(lambda service: service.exercise_update(activity_id, values))
+
+    @tool(name="assistant.exercise.delete")
+    def exercise_delete(activity_id: str) -> dict[str, object]:
+        """Delete a workout James logged by mistake (audited; confirm with him first)."""
+        return call_service(lambda service: service.exercise_delete(activity_id))
+
+    @tool(name="assistant.exercise.set_steps_goal")
+    def exercise_set_steps_goal(goal: int) -> dict[str, object]:
+        """Change James's daily steps goal (500-100000; default 8000). It decides which days
+        count toward his streak. Only when he asks."""
+        return call_service(lambda service: service.exercise_set_steps_goal(goal))
+
+    @tool(name="assistant.exercise.import_samsung")
+    def exercise_import_samsung(file: str | None = None, force: bool = False) -> dict[str, object]:
+        """Import a Samsung Health export zip that is already in the Samsung import folder.
+
+        James normally uploads the zip on the Activity tab, which imports it at once. file: zip
+        name in the folder, default the newest. Safe to repeat: the same file is skipped (unless
+        force), and rows are matched by Samsung's ids, so nothing is counted twice. Returns
+        counts per data type and any files or exercise types that were not recognised.
+        """
+        return call_service(lambda service: service.exercise_import_samsung(file, force))
 
     @tool(name="assistant.travel.trips")
     def travel_trips(start: str, end: str, scope: str | None = None) -> dict[str, object]:

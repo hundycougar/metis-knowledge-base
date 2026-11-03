@@ -1,0 +1,7 @@
+# Activity tracker (2026-11-02): exercise_service.py, samsung_import.py, mcp_server.py (assistant.exercise.*)
+# and migration 0036_activity over the mcp-attach image.
+# Build context: src/ = those three files, migrations/ = 0036_activity.py.
+# Tag :activity-20261102. Used by mcp-http and the stdio mcp run (and to run alembic 0036).
+FROM personal-assistant-design-python:mcp-attach-20261102
+COPY src/ /app/src/personal_assistant_api/
+COPY migrations/ /app/migrations/versions/

@@ -9,9 +9,10 @@ const APPS={
  notes:{title:'Notes',w:780,h:540,build:(b,w,a)=>buildNotes(b,w,a)},
  grooming:{title:'Grooming',w:560,h:560,build:(b,w,a)=>buildGrooming(b,w,a)},
  jobs:{title:'Jobs',w:680,h:460,build:(b,w,a)=>buildJobs(b,w,a)},
+ activity:{title:'Activity',w:640,h:600,build:(b,w,a)=>buildActivity(b,w,a)},
  item:{title:'Item',w:540,h:540,build:(b,w,a)=>buildItem(b,w,a)},
 };
-const DESK_APPS=['terminal','mindmap','today','inbox','tasks','notes','grooming','jobs'];
+const DESK_APPS=['terminal','mindmap','today','inbox','tasks','notes','grooming','activity','jobs'];
 const WM={wins:new Map(),z:10,active:null};
 const wmEl=$('#wm');
 const bus=new EventTarget();
@@ -229,7 +230,7 @@ const launcher=$('#launcher'),startBtn=$('#startBtn');
 let theme='hub',retroOn=false;
 const THEMES=[{id:'hub',name:'Hub',a:'#3dd6b5',b:'#a989ff'},{id:'graphite',name:'Graphite',a:'#4c8dff',b:'#7d8597'},{id:'ember',name:'Ember',a:'#ff9b5e',b:'#ff6f91'}];
 const THEME_ALIAS={green:'hub',cyan:'graphite',amber:'ember'};
-const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',tasks:'Tasks',notes:'Notes',grooming:'Grooming',jobs:'Jobs'};
+const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',tasks:'Tasks',notes:'Notes',grooming:'Grooming',activity:'Activity',jobs:'Jobs'};
 function renderLauncher(){
   const c=COUNTS||{};
   launcher.innerHTML=`<div class="lhead"><div class="av">M</div><div><b>Metis</b> <span class="beta">beta</span><div>${COUNTS?`${c.documents??'?'} notes · ${c.open_tasks??'?'} open tasks · ${c.tags??TAGLIST.length} tags`:'loading…'}</div></div>

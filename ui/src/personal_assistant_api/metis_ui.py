@@ -163,6 +163,10 @@ def _mount_data(app: FastAPI, settings: MetisUiSettings) -> None:
     from personal_assistant_api.metis_attachments import router as attachments_router
 
     app.include_router(attachments_router, prefix="/api/plugins/personal-assistant")
+    # Activity tab (workouts, steps, sleep, weight, Samsung Health upload), same guard.
+    from personal_assistant_api.metis_activity import router as activity_router
+
+    app.include_router(activity_router, prefix="/api/plugins/personal-assistant")
     app.include_router(plugin_api.router, prefix="/api/plugins/personal-assistant")
     # Desktop view (/desktop): a few extra read-only routes, behind the same middleware.
     from personal_assistant_api.metis_desktop import router as desktop_router
