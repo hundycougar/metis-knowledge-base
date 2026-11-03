@@ -1,0 +1,4 @@
+# assistant.knowledge.attach (2026-11-02): mcp_server.py + knowledge_attachments.py over the mcp-http image.
+# Build context: a dir with src/ = those two files. Tag :mcp-attach-20261102, then retag :latest.
+FROM personal-assistant-design-python:pre-mcp-attach-20261102
+COPY src/ /app/src/personal_assistant_api/

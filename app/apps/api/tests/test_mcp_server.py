@@ -26,6 +26,7 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.knowledge.search",
         "assistant.knowledge.get",
         "assistant.knowledge.pdf",
+        "assistant.knowledge.attach",
         "assistant.travel.city",
         "assistant.travel.debrief",
         "assistant.decision.review",

@@ -27,6 +27,7 @@ from personal_assistant_api.database import session_factory
 from personal_assistant_api.decision_review import DecisionReviewService
 from personal_assistant_api.email_read import EmailReader, accounts_from_environment
 from personal_assistant_api.embeddings import EmbeddingProvider
+from personal_assistant_api.knowledge_attachments import KnowledgeAttachmentService
 from personal_assistant_api.knowledge_context import KnowledgeContextBuilder, entity_labels
 from personal_assistant_api.knowledge_items import KnowledgeItemService
 from personal_assistant_api.knowledge_pdf import export_document_pdf
@@ -49,6 +50,7 @@ _TOOL_NAMES = {
     "assistant.travel.city",
     "assistant.travel.debrief",
     "assistant.knowledge.pdf",
+    "assistant.knowledge.attach",
     "assistant.person.dossier",
     "assistant.knowledge.items",
     "assistant.queue.list",
@@ -185,6 +187,10 @@ class McpToolService(Protocol):
     def get_knowledge(self, document_id: str) -> dict[str, object]: ...
 
     def knowledge_pdf(self, document_id: str) -> dict[str, object]: ...
+
+    def attach_knowledge(
+        self, document_id: str, filename: str, content_base64: str, content_type: str | None
+    ) -> dict[str, object]: ...
 
     def capture(self, captured_text: str, scope: str) -> dict[str, object]: ...
 
@@ -522,6 +528,13 @@ class ApplicationMcpToolService:
             identifier,
             str(doc.get("title") or "Untitled note"),
             str(doc.get("content_markdown") or ""),
+        )
+
+    def attach_knowledge(
+        self, document_id: str, filename: str, content_base64: str, content_type: str | None
+    ) -> dict[str, object]:
+        return KnowledgeAttachmentService(self.knowledge_service).attach(
+            _parse_identifier(document_id, "document_id"), filename, content_base64, content_type
         )
 
     def capture(self, captured_text: str, scope: str) -> dict[str, object]:
@@ -1011,6 +1024,25 @@ def build_server(
         """Render one knowledge document (UUID) to a PDF to send to James. To attach it, put
         the returned `media` value (MEDIA:/path.pdf) on its own line in your reply, verbatim."""
         return call_service(lambda service: service.knowledge_pdf(document_id))
+
+    @tool(name="assistant.knowledge.attach")
+    def attach_knowledge(
+        document_id: str,
+        filename: str,
+        content_base64: str,
+        content_type: str | None = None,
+    ) -> dict[str, object]:
+        """Attach one image (PNG, JPEG, GIF or WebP; max 10 MB decoded) to a knowledge document.
+
+        content_base64 is the file's bytes, base64-encoded. The type is read from the bytes;
+        content_type is optional and must match them. Re-attaching identical bytes to the same
+        document returns the existing attachment (deduplicated: true). Shows inline in the UI.
+        """
+        return call_service(
+            lambda service: service.attach_knowledge(
+                document_id, filename, content_base64, content_type
+            )
+        )
 
     @tool(name="assistant.capture")
     def capture(captured_text: str, scope: Scope = Scope.PERSONAL) -> dict[str, object]:

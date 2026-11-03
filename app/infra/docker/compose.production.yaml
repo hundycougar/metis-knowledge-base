@@ -47,6 +47,13 @@ services:
       METIS_PDF_EXPORT_DIR: /run/metis-exports
       METIS_PDF_EXPORT_HOST_DIR: ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}
       METIS_PLUGIN_IMAGE_DIR: /run/metis-plugin-images
+      # assistant.knowledge.attach writes images to the capture attachment store (same S3 store
+      # and keys as the Metis UI's note attachments).
+      CAPTURE_S3_BUCKET: ${CAPTURE_S3_BUCKET:-}
+      CAPTURE_S3_REGION: ${CAPTURE_S3_REGION:-}
+      CAPTURE_S3_PREFIX: ${CAPTURE_S3_PREFIX:-captures/}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     volumes:
       - ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}:/run/metis-exports
       - ${METIS_PLUGIN_IMAGE_HOST_DIR:-/home/ubuntu/.hermes/plugins/personal-assistant/dashboard/images}:/run/metis-plugin-images:ro
@@ -95,6 +102,13 @@ services:
       METIS_PDF_EXPORT_DIR: /run/metis-exports
       METIS_PDF_EXPORT_HOST_DIR: ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}
       METIS_PLUGIN_IMAGE_DIR: /run/metis-plugin-images
+      # assistant.knowledge.attach writes images to the capture attachment store (same S3 store
+      # and keys as the Metis UI's note attachments).
+      CAPTURE_S3_BUCKET: ${CAPTURE_S3_BUCKET:-}
+      CAPTURE_S3_REGION: ${CAPTURE_S3_REGION:-}
+      CAPTURE_S3_PREFIX: ${CAPTURE_S3_PREFIX:-captures/}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     volumes:
       - ${METIS_MCP_TOKENS_HOST_DIR:-/home/box/metis/secrets/mcp-http}:/run/metis-mcp:ro
       - ${METIS_PDF_EXPORT_HOST_DIR:-/home/ubuntu/.hermes/cache/documents/metis-pdf}:/run/metis-exports
