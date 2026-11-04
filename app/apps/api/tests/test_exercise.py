@@ -313,6 +313,69 @@ def test_import_file_reads_newest_zip(service: ExerciseService, tmp_path, monkey
     assert service.import_file("a.zip")["skipped"] is True
 
 
+@needs_db
+def test_manual_daily_steps_and_weight(service: ExerciseService) -> None:
+    from sqlalchemy import text
+
+    nov2, nov1 = date(2026, 11, 2), date(2026, 11, 1)
+    manual_rows = "SELECT count(*) FROM daily_metrics WHERE source = 'manual'"
+    # weight only (lb), on a day with nothing imported yet
+    first = service.set_daily(nov2, weight_lb=174)
+    assert first["manual"]["weight_kg"] == 78.93 and first["manual"]["steps"] is None
+    assert first["manual"]["weight_lb"] == 174.0 and first["effective"]["weight_source"] == "manual"
+    assert first["changed"] == ["weight_kg"] and first["cleared"] == []
+    # same date again: steps added to the same row, weight kept (no duplicate)
+    second = service.set_daily("2026-11-02", steps=4321)
+    assert second["manual"] == {**second["manual"], "steps": 4321, "weight_kg": 78.93}
+    assert _count(service, manual_rows) == 1
+    # an import covering that day never overwrites the manual row; re-imports stay idempotent
+    data = samsung_zip(WEEK)
+    service.import_samsung(data, "export.zip")
+    service.import_samsung(data, "export.zip", force=True)
+    assert _count(service, manual_rows) == 1
+    assert _count(service, "SELECT count(*) FROM daily_metrics WHERE source = 'samsung_health'") == 7
+    day = service.daily(nov2)
+    assert day["manual"]["steps"] == 4321 and day["manual"]["weight_kg"] == 78.93
+    assert day["imported"] == {"steps": 15000, "weight_kg": 89.7, "weight_lb": 197.8}
+    assert day["effective"] == {"steps": 4321, "steps_source": "manual", "weight_kg": 78.93,
+                                "weight_lb": 174.0, "weight_source": "manual"}
+    summary = service.summary(nov2)
+    assert summary["today"]["metrics"]["steps"] == 4321
+    assert summary["weight_90d"][-1] == {"date": "2026-11-02", "weight_kg": 78.93,
+                                         "weight_lb": 174.0, "source": "manual"}
+    assert summary["steps_30d"][-1]["steps_source"] == "manual"
+    assert summary["week"]["steps_total"] == 4321  # manual wins over 15000 imported
+    # kg input, and a day where only the import has data
+    assert service.daily(nov1)["effective"]["steps_source"] == "imported"
+    service.set_daily(nov1, weight_kg=80.5)
+    assert service.daily(nov1)["effective"]["steps"] == 13500  # steps still imported
+    assert service.daily(nov1)["effective"]["weight_kg"] == 80.5
+    # clearing restores the imported value; clearing everything removes the manual row
+    cleared = service.set_daily(nov2, steps=None)
+    assert cleared["cleared"] == ["steps"] and cleared["effective"]["steps"] == 15000
+    assert cleared["effective"]["steps_source"] == "imported"
+    assert cleared["effective"]["weight_source"] == "manual"
+    service.set_daily(nov2, weight_lb=None)
+    assert service.daily(nov2)["manual"] is None
+    assert service.daily(nov2)["effective"]["weight_kg"] == 89.7
+    assert _count(service, manual_rows) == 1  # nov1 only
+    # validation
+    for bad in ({"steps": 100001}, {"steps": -1}, {"weight_lb": 49.9}, {"weight_lb": 700.1},
+                {"weight_kg": 10}, {"weight_lb": 170, "weight_kg": 77}, {"calories": 5}, {},
+                {"steps": "abc"}):
+        with pytest.raises(ValidationError):
+            service.set_daily(nov2, **bad)
+    with pytest.raises(ValidationError):
+        service.set_daily(service.today() + timedelta(days=1), steps=10)
+    assert service.set_daily(None, steps=0)["date"] == service.today().isoformat()  # default today
+    assert service.set_daily(nov2, steps=100000)["manual"]["steps"] == 100000
+    audits = service.session.execute(text(
+        "SELECT before_state, after_state FROM audit_events WHERE actor_id = 'pytest'"
+        " AND action = 'activity.daily_set' ORDER BY created_at")).all()
+    assert len(audits) == 7
+    assert audits[1][0]["manual"]["weight_kg"] == 78.93 and audits[1][1]["manual"]["steps"] == 4321
+
+
 # --------------------------------------------------------------------------- MCP + UI routes
 def test_exercise_tools_forward_to_the_service() -> None:
     from personal_assistant_api.mcp_server import READ_ONLY_TOOL_NAMES, build_server
@@ -332,6 +395,10 @@ def test_exercise_tools_forward_to_the_service() -> None:
             calls.append(("import", file, force))
             return {"ok": True}
 
+        def exercise_set_daily(self, day, values):
+            calls.append(("daily", day, values))
+            return {"ok": True}
+
     import asyncio
 
     server = build_server(tool_service=Fake())  # type: ignore[arg-type]
@@ -344,6 +411,23 @@ def test_exercise_tools_forward_to_the_service() -> None:
     assert {"assistant.exercise.list", "assistant.exercise.summary"} <= READ_ONLY_TOOL_NAMES
     assert "assistant.exercise.log" not in READ_ONLY_TOOL_NAMES
     assert "assistant.exercise.import_samsung" not in READ_ONLY_TOOL_NAMES
+    asyncio.run(server.call_tool("assistant.exercise.set_daily", {"weight_lb": 174}))
+    asyncio.run(server.call_tool("assistant.exercise.set_daily",
+                                 {"date": "2026-11-01", "steps": 9000, "clear": ["weight"]}))
+    assert calls[3] == ("daily", None, {"weight_lb": 174})
+    assert calls[4] == ("daily", date(2026, 11, 1), {"steps": 9000, "weight_lb": None})
+    for bad in ({}, {"clear": ["sleep"]}, {"weight_lb": 170, "clear": ["weight"]}):
+        with pytest.raises(Exception):
+            asyncio.run(server.call_tool("assistant.exercise.set_daily", bad))
+    assert len(calls) == 5
+    assert "assistant.exercise.set_daily" not in READ_ONLY_TOOL_NAMES
+    readonly = build_server(tool_service=Fake(), read_only=True)  # type: ignore[arg-type]
+    names = {t.name for t in asyncio.run(readonly.list_tools())}
+    assert "assistant.exercise.summary" in names and "assistant.exercise.set_daily" not in names
+    assert not {n for n in names if n.startswith("assistant.exercise.")} - {
+        "assistant.exercise.list", "assistant.exercise.summary"}
+    full = {t.name for t in asyncio.run(server.list_tools())}
+    assert "assistant.exercise.set_daily" in full
 
 
 @needs_db
@@ -383,6 +467,16 @@ def test_ui_routes_upload_twice(monkeypatch, tmp_path) -> None:
                           json={"steps_goal": 9000}).json()["steps_goal"] == 9000
         summary = client.get("/api/plugins/personal-assistant/activity/summary").json()
         assert summary["steps_goal"] == 9000
+        daily = "/api/plugins/personal-assistant/activity/daily"
+        put = client.put(daily, json={"date": "2026-11-02", "weight_lb": 174}).json()
+        assert put["manual"]["weight_kg"] == 78.93 and put["effective"]["weight_source"] == "manual"
+        put = client.put(daily, json={"date": "2026-11-02", "steps": "5000"}).json()
+        assert put["manual"]["steps"] == 5000 and put["manual"]["weight_lb"] == 174.0
+        got = client.get(daily, params={"date": "2026-11-02"}).json()
+        assert got["effective"]["steps"] == 5000 and got["imported"]["steps"] == 15000
+        assert client.put(daily, json={"date": "2026-11-02", "steps": ""}).json()["effective"]["steps"] == 15000
+        assert client.put(daily, json={"date": "2026-11-02", "weight_lb": 20}).status_code == 422
+        assert client.put(daily, json={"date": "nope", "steps": 1}).status_code == 400
         assert client.delete(f"/api/plugins/personal-assistant/activity/{logged['id']}").json()["deleted"]
         assert client.delete(f"/api/plugins/personal-assistant/activity/{uuid4()}").status_code == 404
     finally:

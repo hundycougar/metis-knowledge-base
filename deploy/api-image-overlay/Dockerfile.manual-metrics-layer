@@ -1,0 +1,6 @@
+# Manual daily steps/weight (2026-11-04): exercise_service.py (set_daily/daily, manual-wins _days)
+# and mcp_server.py (assistant.exercise.set_daily, read/write server only) over the activity image.
+# Build context: src/ = those two files. No migration (manual rows use daily_metrics source='manual').
+# Tag :manual-metrics-20261104, retagged :latest. Used by mcp-http and the stdio mcp run.
+FROM personal-assistant-design-python:activity-20261102
+COPY src/ /app/src/personal_assistant_api/

@@ -1,0 +1,22 @@
+// :8788 = manual-metrics image on PROD DB forced read-only. All tabs load, Activity form renders, GETs only.
+const {chromium}=require('/workspace/metis-mockup-test/node_modules/playwright-core');const fs=require('fs');
+const BASE=process.env.BASE||'http://127.0.0.1:8788',OUT='/workspace/metis-activity/shots-mm/',TAG=process.env.TAG||'ro';
+const PW=fs.readFileSync('/workspace/metis-desktop3-build/.stage.password','utf8').trim();const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++;};
+(async()=>{const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+ const ctx=await b.newContext({viewport:{width:1400,height:1000},timezoneId:'America/Chicago'});const p=await ctx.newPage();
+ const writes=[],errs=[],fail=[];p.on('request',r=>{if(r.url().includes('/api/')&&r.method()!=='GET')writes.push(r.method()+' '+r.url());});
+ p.on('pageerror',e=>errs.push(e.message));p.on('response',r=>{if(r.url().includes('/api/')&&r.status()>=400)fail.push(r.status()+' '+r.url().replace(BASE,''));});
+ p.on('dialog',d=>{console.log('INFO dialog (dismissed): '+d.message());d.dismiss();});
+ await p.goto(BASE+'/login?next=/');await p.fill('input[name=username]','stage');await p.fill('input[name=password]',PW);
+ await Promise.all([p.waitForNavigation(),p.click('form button')]);await sleep(3000);
+ const seen=[];for(const t of ['Daily','Today','Tasks','Review','Inbox','Memories','People','Map','Travel','Knowledge','Health','Admin']){const bt=p.getByRole('button',{name:t,exact:true});if(await bt.count()){await bt.first().click();seen.push(t);await sleep(2000);}}console.log('INFO tabs visited: '+seen.join(','));
+ await p.getByRole('button',{name:'Activity',exact:true}).click();await p.waitForSelector('[data-testid=act-daily]',{timeout:15000});await sleep(2500);
+ const txt=await p.locator('[data-testid=act-daily]').innerText();ok(/Steps & weight/.test(txt)&&!/Loading/.test(txt),'classic: manual entry form loaded: '+txt.replace(/\s+/g,' ').slice(0,160));
+ await p.screenshot({path:OUT+TAG+'-classic-activity.png',fullPage:true});
+ await p.goto(BASE+'/desktop');await sleep(3500);await p.evaluate(()=>{if(!__metis.WM.wins.get('activity'))__metis.openWin('activity');});await sleep(3500);
+ ok(await p.locator('.win[data-key="activity"] [data-testid=act-daily]').isVisible(),'desktop: Activity window has the manual entry form');
+ await p.locator('.win[data-key="activity"]').screenshot({path:OUT+TAG+'-desktop-activity.png'});
+ ok(fail.length===0,'no API errors '+JSON.stringify(fail));
+ ok(writes.filter(w=>!w.includes('/login')).length===0,'no writes '+JSON.stringify(writes));ok(errs.length===0,'no page errors '+JSON.stringify(errs));
+ console.log(fails?`${fails} FAILED`:'ALL PASS');await b.close();process.exit(fails?1:0);})().catch(e=>{console.error(e);process.exit(2);});

@@ -35,6 +35,7 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.exercise.update",
         "assistant.exercise.delete",
         "assistant.exercise.set_steps_goal",
+        "assistant.exercise.set_daily",
         "assistant.exercise.import_samsung",
         "assistant.decision.review",
         "assistant.digest.save",

@@ -2594,7 +2594,7 @@
         return h("g", { key: p.date },
           h("rect", { x: i * bw + 2, y: y(v), width: bw - 4, height: H - y(v), rx: 2,
             fill: p.qualifies ? "rgba(34,197,94,.75)" : "rgba(127,127,127,.45)" },
-            h("title", null, p.date + ": " + (p.steps == null ? "no data" : p.steps.toLocaleString() + " steps") +
+            h("title", null, p.date + ": " + (p.steps == null ? "no data" : p.steps.toLocaleString() + " steps" + (p.steps_source === "manual" ? " (manual)" : "")) +
               (p.workouts ? " · " + p.workouts + " workout" + (p.workouts === 1 ? "" : "s") : ""))),
           p.workouts ? h("circle", { cx: i * bw + bw / 2, cy: H + 8, r: 3, fill: "rgba(99,102,241,.9)" }) : null);
       }),
@@ -2605,7 +2605,7 @@
   function ActWeightChart(props) {
     const pts = props.points || [];
     if (pts.length < 2) return h("p", { className: "text-xs text-muted-foreground" },
-      pts.length ? "One weighing so far: " + actLb(pts[0].weight_kg) + " on " + shortDate(pts[0].date) + "." : "No weight data yet (comes from Samsung Health).");
+      pts.length ? "One weighing so far: " + actLb(pts[0].weight_kg) + " on " + shortDate(pts[0].date) + "." : "No weight yet: enter it above or import from Samsung Health.");
     const vals = pts.map(function (p) { return p.weight_kg; });
     const lo = Math.min.apply(null, vals) - 0.5, hi = Math.max.apply(null, vals) + 0.5;
     const W = 600, H = 100;
@@ -2615,7 +2615,7 @@
     });
     return h("svg", { viewBox: "0 0 " + W + " " + H, style: { width: "100%", height: "auto" }, role: "img", "aria-label": "Weight, last 90 days" },
       h("polyline", { points: xy.map(function (p) { return p.join(","); }).join(" "), fill: "none", stroke: "rgba(99,102,241,.9)", strokeWidth: 2 }),
-      xy.map(function (p, i) { return h("circle", { key: i, cx: p[0], cy: p[1], r: 3, fill: "rgba(99,102,241,.9)" }, h("title", null, pts[i].date + ": " + actLb(pts[i].weight_kg))); }));
+      xy.map(function (p, i) { return h("circle", { key: i, cx: p[0], cy: p[1], r: 3, fill: "rgba(99,102,241,.9)" }, h("title", null, pts[i].date + ": " + actLb(pts[i].weight_kg) + (pts[i].source === "manual" ? " (manual)" : ""))); }));
   }
   function ActImportReport(props) {
     const r = props.report;
@@ -2637,8 +2637,63 @@
         h("div", { className: "text-muted-foreground", style: { maxHeight: "8rem", overflowY: "auto" } },
           r.unrecognised.map(function (u) { return u.type; }).join(", "))) : null);
   }
+  function actLbIn(x) { return x == null ? "" : String(Math.round(x * 10) / 10); }
+  // Manual steps / weight for one day (stored as the day's "manual" row; wins over Samsung imports).
+  function ActDaily(props) {
+    const [day, setDay] = React.useState(actTodayISO());
+    const [rec, setRec] = React.useState(null);
+    const [steps, setSteps] = React.useState("");
+    const [lb, setLb] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    function fill(r) { const mn = r.manual || {}; setRec(r); setSteps(mn.steps == null ? "" : String(mn.steps)); setLb(actLbIn(mn.weight_lb)); }
+    React.useEffect(function () {
+      let live = true; setRec(null);
+      api("/activity/daily?date=" + encodeURIComponent(day)).then(function (r) { if (live) fill(r); }).catch(function (e) { props.onError(e.message); });
+      return function () { live = false; };
+    }, [day, props.version]);
+    function save(e) {
+      if (e) e.preventDefault();
+      if (!rec) return;
+      const mn = rec.manual || {}, body = { date: day }, say = [];
+      const sv = steps.trim(), wv = lb.trim();
+      if (sv !== (mn.steps == null ? "" : String(mn.steps))) {
+        if (sv === "") { body.steps = null; say.push("clear the manual steps"); }
+        else { const n = Number(sv); if (!Number.isInteger(n) || n < 0 || n > 100000) { props.onError("Steps must be a whole number from 0 to 100,000"); return; }
+          body.steps = n; say.push(n.toLocaleString() + " steps"); }
+      }
+      if (wv !== actLbIn(mn.weight_lb)) {
+        if (wv === "") { body.weight_lb = null; say.push("clear the manual weight"); }
+        else { const w = Number(wv); if (!isFinite(w) || w < 50 || w > 700) { props.onError("Weight must be between 50 and 700 lb"); return; }
+          body.weight_lb = w; say.push(w + " lb"); }
+      }
+      if (!say.length) { props.onMessage("Nothing changed."); return; }
+      if (!window.confirm("Save for " + shortDate(day) + ": " + say.join(", ") + "?")) return;
+      setBusy(true);
+      api("/activity/daily", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then(function (r) { fill(r); props.onMessage("Saved " + shortDate(day) + ": " + say.join(", ") + "."); props.onSaved(); })
+        .catch(function (e2) { props.onError(e2.message); }).then(function () { setBusy(false); });
+    }
+    const mn = (rec && rec.manual) || {}, im = (rec && rec.imported) || {};
+    const hasManual = mn.steps != null || mn.weight_lb != null;
+    const imp = [im.steps != null ? im.steps.toLocaleString() + " steps" : null, im.weight_lb != null ? im.weight_lb.toFixed(1) + " lb" : null].filter(Boolean);
+    return h("form", { className: "metis-pane", style: { minHeight: 0 }, onSubmit: save, "data-testid": "act-daily" },
+      h("div", { className: "text-sm font-medium" }, "Steps & weight (manual entry)"),
+      h("div", { className: "flex items-center gap-2 flex-wrap" },
+        h("input", { className: btnCls, type: "date", value: day, max: actTodayISO(), "aria-label": "Date for steps and weight",
+          onChange: function (e) { const v = e.target.value || actTodayISO(); if (v <= actTodayISO()) setDay(v); } }),
+        h("input", { className: inputCls, style: { width: "8rem" }, type: "number", min: 0, max: 100000, step: 1, placeholder: "steps", value: steps,
+          "aria-label": "Steps (manual)", onChange: function (e) { setSteps(e.target.value); } }),
+        h("input", { className: inputCls, style: { width: "8rem" }, type: "number", min: 50, max: 700, step: 0.1, placeholder: "weight (lb)", value: lb,
+          "aria-label": "Weight in lb (manual)", onChange: function (e) { setLb(e.target.value); } }),
+        h("button", { className: primaryCls, type: "submit", disabled: !rec || busy }, "Save")),
+      h("p", { className: "text-xs text-muted-foreground" },
+        !rec ? "Loading…" : (hasManual ? "Manual entry saved for this day. " : "") +
+          (imp.length ? "Imported from Samsung Health: " + imp.join(" · ") + (hasManual ? " (manual wins)." : ".") : "Nothing imported for this day.") +
+          " A manual value overrides the import for that day; clear a field and save to go back to the imported value."));
+  }
   function Activity() {
     const [data, setData] = React.useState(null);
+    const [dailyVersion, setDailyVersion] = React.useState(0);
     const [err, setErr] = React.useState("");
     const [msg, setMsg] = React.useState("");
     const [line, setLine] = React.useState("");
@@ -2652,7 +2707,7 @@
     const fileRef = React.useRef(null);
     function load() {
       setErr("");
-      return api("/activity/summary").then(function (d) { setData(d); setGoal(String(d.steps_goal)); })
+      return api("/activity/summary").then(function (d) { setData(d); setGoal(String(d.steps_goal)); setDailyVersion(function (v) { return v + 1; }); })
         .catch(function (e) { setErr(e.message); });
     }
     React.useEffect(function () { load(); }, []);
@@ -2710,18 +2765,19 @@
         h("button", { className: btnCls, type: "button", onClick: load }, "Refresh")),
       h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(10rem,1fr))", gap: ".75rem" } },
         h(ActCard, { title: "Today", value: (t.activities || []).length + " workout" + ((t.activities || []).length === 1 ? "" : "s"),
-          sub: (m.steps != null ? m.steps.toLocaleString() + " / " + data.steps_goal.toLocaleString() + " steps" : "no steps yet") + " · sleep " + actSleep(m.sleep_minutes) }),
+          sub: (m.steps != null ? m.steps.toLocaleString() + " / " + data.steps_goal.toLocaleString() + " steps" + (m.steps_source === "manual" ? " (manual)" : "") : "no steps yet") + " · sleep " + actSleep(m.sleep_minutes) }),
         h(ActCard, { title: "This week (" + shortDate(wk.start) + " – " + shortDate(wk.end) + ")", value: (wk.active_days || 0) + " / 7 active days",
           sub: (wk.workouts || 0) + " workouts" + (wk.steps_avg != null ? " · avg " + wk.steps_avg.toLocaleString() + " steps" : "") }),
         h(ActCard, { title: "Streak", value: (st.current || 0) + " day" + (st.current === 1 ? "" : "s"),
           sub: "best " + (st.best_365d || 0) + " · " + (t.qualifies ? "today counts ✓" : "today not yet") }),
         h(ActCard, { title: "Weight", value: lastW ? actLb(lastW.weight_kg) : "—",
-          sub: lastW ? shortDate(lastW.date) + (firstW ? " · " + ((lastW.weight_kg - firstW.weight_kg) * 2.20462 >= 0 ? "+" : "") + ((lastW.weight_kg - firstW.weight_kg) * 2.20462).toFixed(1) + " lb in 90 days" : "") : "from Samsung Health" })),
+          sub: lastW ? shortDate(lastW.date) + (lastW.source === "manual" ? " · manual" : "") + (firstW ? " · " + ((lastW.weight_kg - firstW.weight_kg) * 2.20462 >= 0 ? "+" : "") + ((lastW.weight_kg - firstW.weight_kg) * 2.20462).toFixed(1) + " lb in 90 days" : "") : "enter it below or import" })),
       h("form", { className: "flex items-center gap-2 flex-wrap", onSubmit: log },
         h("input", { className: inputCls, style: { flex: "1 1 16rem", width: "auto" }, value: line, placeholder: "Log a workout: 11 push-ups · 3x12 squats · ran 5k in 28 min · 45 min walk",
           "aria-label": "Log a workout", onChange: function (e) { setLine(e.target.value); } }),
         h("input", { className: btnCls, type: "date", value: day, max: actTodayISO(), "aria-label": "Workout date", onChange: function (e) { setDay(e.target.value || actTodayISO()); } }),
         h("button", { className: primaryCls, type: "submit", disabled: !line.trim() }, "Log")),
+      h(ActDaily, { version: dailyVersion, onSaved: function () { load(); }, onError: function (t2) { setMsg(""); setErr(t2); }, onMessage: function (t2) { setErr(""); setMsg(t2); } }),
       err ? h(Notice, { text: err, error: true }) : null,
       msg ? h(Notice, { text: msg }) : null,
       h("div", { className: "metis-pane", style: { minHeight: 0 } },

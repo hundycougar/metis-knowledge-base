@@ -3,6 +3,13 @@
 Workouts are logged by James ("11 push-ups") or imported from Samsung Health exports
 (``samsung_import``). Every write is audited. Day boundaries and "today" use the owner's zone.
 A streak day is a day with any logged workout OR steps at or above the steps goal.
+
+Daily steps and weight can also be entered by hand (``set_daily``): they live in
+``daily_metrics`` as the ``source = 'manual'`` row for that date, which Samsung imports never
+touch (imports only upsert their own ``samsung_health`` rows). Precedence: for a given day a
+manual value wins over imported ones, per field (manual steps beat imported steps; manual
+weight beats imported weight); a field left blank falls back to the imported value. Clearing
+a manual value restores the imported one. Weight is stored in kg; James enters and reads lb.
 """
 
 from __future__ import annotations
@@ -24,6 +31,11 @@ from personal_assistant_api.core import AuditActor, NotFoundError, ValidationErr
 from personal_assistant_api.samsung_import import SOURCE as SAMSUNG, parse_zip
 
 DEFAULT_STEPS_GOAL = 8000
+MANUAL = "manual"
+LB = 0.45359237  # kg per pound
+STEPS_MAX = 100000
+WEIGHT_LB_MIN, WEIGHT_LB_MAX = 50, 700
+_DAILY_KEYS = ("steps", "weight_kg", "weight_lb")
 _TYPE = re.compile(r"^[a-z0-9_]{1,40}$")
 _FILE = re.compile(r"^[A-Za-z0-9._ ()-]{1,160}\.zip$")
 
@@ -163,6 +175,10 @@ def _json(row: object) -> dict[str, object]:
         else:
             out[key] = value
     return out
+
+
+def to_lb(kg: object) -> float | None:
+    return None if kg is None else round(float(kg) / LB, 1)  # type: ignore[arg-type]
 
 
 def import_dir() -> Path:
@@ -368,22 +384,143 @@ class ExerciseService:
         }
 
     def _days(self, start: date, end: date) -> list[dict[str, object]]:
-        """One merged row per day that has metrics (largest value across sources)."""
+        """One merged row per day that has metrics.
+
+        Steps and weight: the manual row wins when it has a value (``steps_source`` /
+        ``weight_source`` say "manual" or "imported"; ``steps_imported`` /
+        ``weight_kg_imported`` keep the imported value it overrides). Otherwise the largest
+        steps across sources and the most recently synced weight. Other fields: across sources.
+        """
         rows = self.session.execute(
             text(
                 """
-                SELECT metric_date, max(steps) AS steps, max(active_minutes) AS active_minutes,
+                SELECT metric_date,
+                    COALESCE(max(steps) FILTER (WHERE source = 'manual'), max(steps)) AS steps,
+                    max(steps) FILTER (WHERE source <> 'manual') AS steps_imported,
+                    CASE WHEN max(steps) FILTER (WHERE source = 'manual') IS NOT NULL THEN 'manual'
+                         WHEN max(steps) IS NOT NULL THEN 'imported' END AS steps_source,
+                    max(active_minutes) AS active_minutes,
                     max(distance_m) AS distance_m, max(sleep_minutes) AS sleep_minutes,
                     min(lowest_hr) AS lowest_hr,
+                    COALESCE(max(weight_kg) FILTER (WHERE source = 'manual'),
+                        (array_agg(weight_kg ORDER BY synced_at DESC)
+                            FILTER (WHERE weight_kg IS NOT NULL))[1]) AS weight_kg,
                     (array_agg(weight_kg ORDER BY synced_at DESC)
-                        FILTER (WHERE weight_kg IS NOT NULL))[1] AS weight_kg
+                        FILTER (WHERE weight_kg IS NOT NULL AND source <> 'manual'))[1]
+                        AS weight_kg_imported,
+                    CASE WHEN max(weight_kg) FILTER (WHERE source = 'manual') IS NOT NULL
+                         THEN 'manual' WHEN max(weight_kg) IS NOT NULL THEN 'imported' END
+                         AS weight_source
                 FROM daily_metrics WHERE metric_date BETWEEN :start AND :end
                 GROUP BY metric_date ORDER BY metric_date
                 """
             ),
             {"start": start, "end": end},
         ).mappings()
-        return [_json(row) for row in rows]
+        out = []
+        for row in rows:
+            item = _json(row)
+            item["weight_lb"] = to_lb(item.get("weight_kg"))
+            out.append(item)
+        return out
+
+    # ----------------------------------------------------------------- manual daily metrics
+    def _manual_row(self, day: date) -> dict[str, object] | None:
+        row = self.session.execute(
+            text("SELECT steps, weight_kg, synced_at FROM daily_metrics"
+                 " WHERE metric_date = :d AND source = :s"),
+            {"d": day, "s": MANUAL},
+        ).mappings().first()
+        if row is None:
+            return None
+        item = _json(row)
+        return {"steps": item["steps"], "weight_kg": item["weight_kg"],
+                "weight_lb": to_lb(item["weight_kg"]), "updated_at": item["synced_at"]}
+
+    def daily(self, day: date | None = None) -> dict[str, object]:
+        """One day's steps and weight: the manual entry, the imported values, and the result."""
+        day = day or self.today()
+        merged = next(iter(self._days(day, day)), {})
+        return {
+            "date": day.isoformat(),
+            "manual": self._manual_row(day),
+            "imported": {"steps": merged.get("steps_imported"),
+                         "weight_kg": merged.get("weight_kg_imported"),
+                         "weight_lb": to_lb(merged.get("weight_kg_imported"))},
+            "effective": {"steps": merged.get("steps"), "steps_source": merged.get("steps_source"),
+                          "weight_kg": merged.get("weight_kg"),
+                          "weight_lb": merged.get("weight_lb"),
+                          "weight_source": merged.get("weight_source")},
+        }
+
+    def set_daily(self, day: object = None, **values: object) -> dict[str, object]:
+        """Enter (or correct) steps and/or weight for a day by hand; default today (Central).
+
+        Pass ``steps``, ``weight_lb`` or ``weight_kg`` to set a value; pass it as None to clear
+        that manual value (the imported one, if any, shows again); omit it to leave it as is.
+        Editing the same date again updates the same row. Audited as ``activity.daily_set``.
+        """
+        unknown = set(values) - set(_DAILY_KEYS)
+        if unknown:
+            raise ValidationError(f"cannot set {sorted(unknown)}; use steps, weight_lb or weight_kg")
+        if not values:
+            raise ValidationError("give steps and/or weight (weight_lb or weight_kg)")
+        if "weight_lb" in values and "weight_kg" in values:
+            raise ValidationError("give weight in lb or in kg, not both")
+        target = _date(day, "date") if day not in (None, "") else self.today()
+        if target > self.today():
+            raise ValidationError("date must not be in the future")
+        if target < date(2000, 1, 1):
+            raise ValidationError("date must be 2000-01-01 or later")
+        changes: dict[str, object] = {}
+        if "steps" in values:
+            changes["steps"] = _int(values["steps"], "steps", 0, STEPS_MAX)
+        if "weight_lb" in values or "weight_kg" in values:
+            if "weight_lb" in values:
+                lb = _float(values["weight_lb"], "weight (lb)", 10_000)
+            else:
+                kg = _float(values["weight_kg"], "weight (kg)", 10_000)
+                lb = None if kg is None else kg / LB
+            if lb is not None and not WEIGHT_LB_MIN <= lb <= WEIGHT_LB_MAX:
+                raise ValidationError(
+                    f"weight must be between {WEIGHT_LB_MIN} and {WEIGHT_LB_MAX} lb")
+            if lb is None:
+                changes["weight_kg"] = None
+            elif "weight_kg" in values:
+                changes["weight_kg"] = round(float(values["weight_kg"]), 2)  # type: ignore[arg-type]
+            else:
+                changes["weight_kg"] = round(lb * LB, 2)
+        before = self._manual_row(target)
+        current = {"steps": (before or {}).get("steps"), "weight_kg": (before or {}).get("weight_kg")}
+        new = {**current, **changes}
+        if new["steps"] is None and new["weight_kg"] is None:
+            if before is not None:
+                self.session.execute(
+                    text("DELETE FROM daily_metrics WHERE metric_date = :d AND source = :s"),
+                    {"d": target, "s": MANUAL},
+                )
+        else:
+            self.session.execute(
+                text(
+                    """
+                    INSERT INTO daily_metrics (metric_date, source, steps, weight_kg, details)
+                    VALUES (:d, :s, :steps, :weight_kg, CAST(:details AS jsonb))
+                    ON CONFLICT (metric_date, source) DO UPDATE SET steps = EXCLUDED.steps,
+                        weight_kg = EXCLUDED.weight_kg, synced_at = now()
+                    """
+                ),
+                {"d": target, "s": MANUAL, **new,
+                 "details": json.dumps({"entered_by": self.actor.actor_id})},
+            )
+        after = self._manual_row(target)
+        self._audit("activity.daily_set",
+                    {"date": target.isoformat(), "manual": before},
+                    {"date": target.isoformat(), "manual": after,
+                     "changed": sorted(k for k in changes if changes[k] is not None),
+                     "cleared": sorted(k for k in changes if changes[k] is None)})
+        return {**self.daily(target),
+                "changed": sorted(k for k in changes if changes[k] is not None),
+                "cleared": sorted(k for k in changes if changes[k] is None)}
 
     def summary(self, day: date | None = None) -> dict[str, object]:
         """Today, this week (Mon-Sun), streaks, totals by activity, 30-day steps, 90-day weight."""
@@ -445,9 +582,11 @@ class ExerciseService:
             d = today - timedelta(days=i)
             m = days.get(d.isoformat()) or {}
             steps_series.append({"date": d.isoformat(), "steps": m.get("steps"),
+                                 "steps_source": m.get("steps_source"),
                                  "workouts": len(on(d)), "qualifies": qualifies(d)})
         weight_series = [
-            {"date": key, "weight_kg": value["weight_kg"]}
+            {"date": key, "weight_kg": value["weight_kg"], "weight_lb": value.get("weight_lb"),
+             "source": value.get("weight_source")}
             for key, value in sorted(days.items())
             if value.get("weight_kg") is not None and key >= (today - timedelta(days=90)).isoformat()
         ]

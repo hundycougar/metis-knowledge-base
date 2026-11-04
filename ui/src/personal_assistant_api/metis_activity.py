@@ -4,6 +4,9 @@ Mounted under ``/api/plugins/personal-assistant`` beside the plugin API, so the 
 middleware and origin check guard every route. Uses ``ExerciseService`` directly (the same
 service the ``assistant.exercise.*`` MCP tools use); every write is audited as USER/metis-ui.
 
+``GET/PUT /activity/daily`` read and set the manual steps/weight entry for a date (manual wins
+over imported for that day; Samsung imports never overwrite it).
+
 ``POST /activity/upload`` takes a Samsung Health export zip, keeps a copy in the Samsung import
 folder (``ACTIVITY_IMPORT_DIR``, default ``/imports/samsung``) and imports it at once. Importing
 is idempotent: the same file is skipped, and rows match on Samsung's own ids.
@@ -111,6 +114,22 @@ def activity_delete(activity_id: str) -> dict[str, Any]:
 @router.put("/activity/goal")
 def activity_goal(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return _run(lambda service: service.set_steps_goal(payload.get("steps_goal")), write=True)
+
+
+@router.get("/activity/daily")
+def activity_daily(date: str | None = None) -> dict[str, Any]:
+    day = _day(date, "date")
+    return _run(lambda service: service.daily(day))
+
+
+@router.put("/activity/daily")
+def activity_set_daily(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Manual steps/weight for a day: keys present are set (null or "" clears the manual
+    value), keys absent are left alone. Weight in lb (weight_lb) or kg (weight_kg)."""
+    day = _day(str(payload.get("date") or "") or None, "date")
+    values = {key: (None if payload[key] in (None, "") else payload[key])
+              for key in ("steps", "weight_lb", "weight_kg") if key in payload}
+    return _run(lambda service: service.set_daily(day, **values), write=True)
 
 
 @router.get("/activity/imports")

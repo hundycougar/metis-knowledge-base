@@ -20,6 +20,9 @@
 # 2026-11-02 (activity): image metis-ui-test:activity-20261102 = attended image + Activity tab / Desktop Activity window
 #   (metis_activity.py, exercise_service.py, samsung_import.py; needs alembic 0036_activity) + read-write Samsung Health
 #   upload dir /imports/samsung (nested over the read-only /imports mount). Rollback: cp run-ui.sh.pre-activity-20261102 run-ui.sh && bash run-ui.sh
+# 2026-11-04 (manual-metrics): image metis-ui-test:manual-metrics-20261104 = activity image + manual daily steps/weight entry
+#   (GET/PUT /activity/daily; Desktop Activity window form; classic tab form is in plugin dist/index.js). No migration.
+#   Rollback: cp run-ui.sh.pre-manual-metrics-20261104 run-ui.sh && bash run-ui.sh (+ restore dist/index.js.pre-manual-metrics-20261104)
 set -e
 docker rm -f metis-ui-test >/dev/null 2>&1 || true
 docker run -d --name metis-ui-test --restart unless-stopped \
@@ -33,4 +36,4 @@ docker run -d --name metis-ui-test --restart unless-stopped \
   -v /home/box/metis/personal-assistant-design/var/imports/samsung:/imports/samsung -e ACTIVITY_IMPORT_DIR=/imports/samsung \
   -v /home/box/metis/logs/cron:/cronlogs:ro -e METIS_CRON_LOG_DIR=/cronlogs \
   -v /var/spool/cron/crontabs:/crontabs:ro -e METIS_CRONTAB=/crontabs/box \
-  metis-ui-test:activity-20261102 uv run --no-sync python -m personal_assistant_api.metis_ui
+  metis-ui-test:manual-metrics-20261104 uv run --no-sync python -m personal_assistant_api.metis_ui

@@ -56,6 +56,7 @@ _TOOL_NAMES = {
     "assistant.exercise.update",
     "assistant.exercise.delete",
     "assistant.exercise.set_steps_goal",
+    "assistant.exercise.set_daily",
     "assistant.exercise.import_samsung",
     "assistant.knowledge.pdf",
     "assistant.knowledge.attach",
@@ -248,6 +249,8 @@ class McpToolService(Protocol):
 
     def exercise_set_steps_goal(self, goal: int) -> dict[str, object]: ...
 
+    def exercise_set_daily(self, day: date | None, values: dict[str, object]) -> dict[str, object]: ...
+
     def exercise_import_samsung(self, file: str | None, force: bool) -> dict[str, object]: ...
 
     def decision_review(self, item_id: str, values: dict[str, object]) -> dict[str, object]: ...
@@ -375,6 +378,9 @@ class ApplicationMcpToolService:
 
     def exercise_set_steps_goal(self, goal: int) -> dict[str, object]:
         return cast(dict[str, object], _json_safe(self._exercise().set_steps_goal(goal)))
+
+    def exercise_set_daily(self, day: date | None, values: dict[str, object]) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._exercise().set_daily(day, **values)))
 
     def exercise_import_samsung(self, file: str | None, force: bool) -> dict[str, object]:
         return cast(dict[str, object], _json_safe(self._exercise().import_file(file, force=force)))
@@ -1390,7 +1396,8 @@ def build_server(
 
         start, end: YYYY-MM-DD inclusive, at most two years. activities: one row each (manual
         logs and Samsung Health sessions; source says which). days: one row per day with
-        metrics from his Samsung Health exports.
+        metrics from his Samsung Health exports and manual entries (steps_source and
+        weight_source say manual or imported; a manual value wins; weight_lb is included).
         """
         try:
             first, last = date.fromisoformat(start), date.fromisoformat(end)
@@ -1448,6 +1455,42 @@ def build_server(
         """Change James's daily steps goal (500-100000; default 8000). It decides which days
         count toward his streak. Only when he asks."""
         return call_service(lambda service: service.exercise_set_steps_goal(goal))
+
+    @tool(name="assistant.exercise.set_daily")
+    def exercise_set_daily(
+        date: str | None = None,
+        steps: int | None = None,
+        weight_lb: float | None = None,
+        weight_kg: float | None = None,
+        clear: list[str] | None = None,
+    ) -> dict[str, object]:
+        """Enter James's steps and/or weight for a day by hand (not from Samsung Health).
+
+        date: YYYY-MM-DD, default today (Central); not in the future. steps: 0-100000.
+        weight_lb: 50-700 (he is in the US: a bare "174" means lb); or weight_kg. Only what you
+        pass changes; repeat for the same date to correct it (one manual row per day). clear:
+        ["steps"] and/or ["weight"] removes the manual value so the imported one shows again.
+        A manual value wins over Samsung Health for that day; imports never overwrite it.
+        Never invent a value James did not give. Returns manual, imported and effective values.
+        """
+        values: dict[str, object] = {}
+        if steps is not None:
+            values["steps"] = steps
+        if weight_lb is not None:
+            values["weight_lb"] = weight_lb
+        if weight_kg is not None:
+            values["weight_kg"] = weight_kg
+        for item in clear or []:
+            key = {"steps": "steps", "weight": "weight_lb", "weight_lb": "weight_lb",
+                   "weight_kg": "weight_lb"}.get(str(item).strip().lower())
+            if key is None:
+                raise ValidationError("clear takes 'steps' and/or 'weight'")
+            if key in values or (key == "weight_lb" and "weight_kg" in values):
+                raise ValidationError(f"cannot both set and clear {item}")
+            values[key] = None
+        if not values:
+            raise ValidationError("give steps, weight_lb (or weight_kg), or clear")
+        return call_service(lambda service: service.exercise_set_daily(_parse_day(date), values))
 
     @tool(name="assistant.exercise.import_samsung")
     def exercise_import_samsung(file: str | None = None, force: bool = False) -> dict[str, object]:
