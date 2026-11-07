@@ -24,7 +24,7 @@ metis-nudge-report discord metis_nudge_report.sh 08:10 1
 metis-inbox-digest discord metis_inbox_digest.sh 08:15 *
 metis-weekly-review discord /home/box/metis/bin/jobs/metis-weekly-review.sh 12:00 0
 '
-now=$(date +%s); today=$(date +%F); dow=$(date +%w); ran=0
+now=$(date +%s); today=$(date +%F); dow=$(date +%w); ran=0; failed_rc=0
 while read -r name deliver script hm d; do
   [ -z "$name" ] && continue
   [ "$d" != "*" ] && [ "$d" != "$dow" ] && continue
@@ -41,7 +41,14 @@ while read -r name deliver script hm d; do
   if ! flock -n /tmp/metis-job-$name.lock true 2>/dev/null; then echo "$(date -Is) $name running now (cron), skip" >>"$LOG"; continue; fi
   echo "$(date -Is) running missed $name (due $hm, last run $( [ $last -gt 0 ] && date -d @$last -Is || echo never))" >>"$LOG"
   [ -n "${DRY:-}" ] && { echo "DRY would run $name"; continue; }
-  "$J" "$name" "$deliver" "$script"; echo "$(date -Is) $name rc=$?" >>"$LOG"; ran=$((ran+1))
+  # Save $? before "$(date ...)". That substitution runs first and would
+  # replace the job status with date's status (0).
+  "$J" "$name" "$deliver" "$script"
+  rc=$?
+  echo "$(date -Is) $name rc=$rc" >>"$LOG"
+  ran=$((ran+1))
+  [ "$rc" -eq 0 ] || failed_rc=$rc
 done <<<"$JOBS"
 echo "$(date -Is) catchup done, ran $ran" >>"$LOG"
 echo "ran $ran missed job(s)"
+exit "$failed_rc"
