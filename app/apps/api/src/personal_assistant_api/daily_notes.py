@@ -228,7 +228,10 @@ class DailyNoteService:
         }
 
     def kb_search(self, query: str, limit: int = 60) -> list[dict[str, object]]:
-        """Knowledge browser: full-text search over every non-daily document (newest if blank)."""
+        """Knowledge browser: full-text over non-daily documents (newest if blank).
+
+        A blank query is the list, so ABOUT answers stay out of it. A real query still finds them.
+        """
         rows = self.session.execute(
             text(
                 """
@@ -236,6 +239,7 @@ class DailyNoteService:
                        left(coalesce(kd.summary, kd.content_text), 160) AS excerpt
                 FROM knowledge_documents AS kd JOIN entities AS e ON e.id = kd.id
                 WHERE e.archived_at IS NULL AND kd.document_type <> 'DAILY'
+                  AND (kd.document_type <> 'ABOUT' OR :q <> '')
                   AND (:q = '' OR kd.search_vector @@ websearch_to_tsquery('english', :q)
                        OR kd.title ILIKE '%' || :q || '%')
                 ORDER BY CASE WHEN :q = '' THEN 0

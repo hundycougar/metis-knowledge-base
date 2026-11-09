@@ -564,6 +564,7 @@ def notes(document_type: str = "") -> dict[str, object]:
         "  join tags g on g.id=et.tag_id where et.entity_id=k.id), '[]'::json) as tags"
         " from knowledge_documents k"
         " join entities e on e.id=k.id where e.archived_at is null"
+        " and k.document_type <> 'ABOUT'"
         f"{type_clause}"
         " order by e.updated_at desc limit 200) x"
     )
@@ -1056,6 +1057,83 @@ def health_alerts() -> dict[str, object]:
 @router.get("/memories/on-this-day")
 def memories_on_this_day() -> dict[str, object]:
     return _run_op("memories_on_this_day", {})
+
+
+# ---------------------------------------------------------------- about me
+# Reads go through the service (seed + list). No new direct SQL.
+
+
+@router.get("/about")
+def about(section: str = "", scope: str = "", unanswered: bool = False) -> dict[str, object]:
+    """Questions and answers for the About tab. Opening the tab seeds any missing catalog rows."""
+    args: dict[str, object] = {"include_archived": True, "seed": True, "unanswered": unanswered}
+    if section.strip():
+        args["section"] = section.strip()
+    if scope.strip():
+        wanted = scope.strip().upper()
+        if wanted not in {"PERSONAL", "WORK"}:
+            raise HTTPException(400, "scope must be PERSONAL or WORK")
+        args["scope"] = wanted
+    return _run_op("about_list", args)
+
+
+@router.post("/about/questions")
+def about_question_add(body: dict) -> dict[str, object]:
+    prompt = str(body.get("prompt") or "").strip()
+    section = str(body.get("section") or "").strip()
+    if not prompt or not section:
+        raise HTTPException(400, "a question needs a prompt and a section")
+    scope = str(body.get("scope") or "PERSONAL").strip().upper()
+    if scope not in {"PERSONAL", "WORK"}:
+        raise HTTPException(400, "scope must be PERSONAL or WORK")
+    return _run_op(
+        "about_question_add",
+        {"prompt": prompt, "section": section, "hint": body.get("hint") or None, "scope": scope},
+    )
+
+
+@router.patch("/about/questions/{question_id}")
+def about_question_update(question_id: str, body: dict) -> dict[str, object]:
+    """Edit prompt, hint, section or scope. ``archived: true|false`` archives or restores."""
+    fields = {
+        key: body[key]
+        for key in ("prompt", "hint", "section", "scope", "archived")
+        if key in (body or {})
+    }
+    if "scope" in fields and str(fields["scope"]).strip().upper() not in {"PERSONAL", "WORK"}:
+        raise HTTPException(400, "scope must be PERSONAL or WORK")
+    return _run_op(
+        "about_question_update",
+        {**fields, "question_id": _require_uuid(question_id, "question_id")},
+    )
+
+
+@router.post("/about/questions/reorder")
+def about_reorder(body: dict) -> dict[str, object]:
+    ids = [str(item) for item in (body.get("ids") or [])]
+    if not ids:
+        raise HTTPException(400, "ids must list the questions in order")
+    for item in ids:
+        _require_uuid(item, "id")
+    return _run_op("about_reorder", {"ids": ids})
+
+
+@router.put("/about/answers/{question_id}")
+def about_answer(question_id: str, body: dict) -> dict[str, object]:
+    content = str(body.get("content_markdown") or "")
+    if not content.strip():
+        raise HTTPException(400, "an answer needs content")
+    mode = str(body.get("mode") or "replace")
+    if mode not in {"replace", "append"}:
+        raise HTTPException(400, "mode must be replace or append")
+    return _run_op(
+        "about_answer",
+        {
+            "question_id": _require_uuid(question_id, "question_id"),
+            "content_markdown": content,
+            "mode": mode,
+        },
+    )
 
 
 @router.post("/memories")

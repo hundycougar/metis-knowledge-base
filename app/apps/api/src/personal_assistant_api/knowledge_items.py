@@ -3,8 +3,9 @@
     python -m personal_assistant_api.knowledge_items --limit 300   # Hermes no-agent cron
 
 The nightly extractor reads knowledge documents newest first (notes, meetings, documents, web
-pages, finished Daily View notes) and asks a cheap model for the durable knowledge in each: what
-was decided, learned, solved, asked or proposed. Every item keeps its source document, an exact
+pages, finished Daily View notes; not skills or About Me answers) and asks a cheap model for
+the durable knowledge in each: what was decided, learned, solved, asked or proposed. Every item
+keeps its source document, an exact
 evidence quote (checked against the source, so invented items are dropped), model, confidence
 and prompt version. Documents are extracted once per content version (``knowledge_item_sources``);
 a changed document has its old items archived and is read again. Action items are left to triage.
@@ -65,6 +66,7 @@ _PENDING = """
     LEFT JOIN knowledge_item_sources AS ks ON ks.source_entity_id = kd.id
     WHERE e.archived_at IS NULL
       AND kd.document_type <> 'SKILL'
+      AND kd.document_type <> 'ABOUT'
       AND NOT (kd.document_type = 'DAILY' AND kd.metadata->>'daily_date' >= :today)
       AND length(kd.content_markdown) >= :min_chars
       AND NOT EXISTS (SELECT 1 FROM entity_tags et JOIN tags t ON t.id = et.tag_id

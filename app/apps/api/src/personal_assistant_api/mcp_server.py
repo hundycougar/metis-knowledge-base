@@ -11,6 +11,7 @@ from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 
+from personal_assistant_api.about_me import AboutMeService, AboutRepository
 from personal_assistant_api.agent_jobs import AgentJobRepository, AgentJobService
 from personal_assistant_api.calendar_service import CalendarService, owner_zone
 from personal_assistant_api.core import (
@@ -46,6 +47,9 @@ from personal_assistant_api.triage_service import TriageRepository, TriageServic
 from personal_assistant_api.trip_assistant import TripAssistant, metro_for_text
 
 _TOOL_NAMES = {
+    "assistant.about.list",
+    "assistant.about.answer",
+    "assistant.about.question_add",
     "assistant.digest.save",
     "assistant.decision.review",
     "assistant.travel.city",
@@ -139,6 +143,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.daily.get",
         "assistant.memory.timeline",
         "assistant.memory.on_this_day",
+        "assistant.about.list",
         "assistant.queue.list",
         "assistant.knowledge.items",
         "assistant.person.dossier",
@@ -445,6 +450,63 @@ class ApplicationMcpToolService:
         service, resolved = self._daily(day)
         saved = service.view.put_digest(resolved, markdown.strip() + "\n")
         return cast(dict[str, object], _json_safe({"date": resolved.isoformat(), **saved}))
+
+    def _about(self) -> AboutMeService:
+        return AboutMeService(
+            AboutRepository(self.core_service.repository.session),
+            actor=self.core_service.actor,
+            knowledge=self.knowledge_service,
+        )
+
+    def about_list(
+        self, section: str | None, scope: str | None, unanswered: bool
+    ) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._about().list(
+                    section=section,
+                    scope=scope,
+                    unanswered=unanswered,
+                    include_archived=False,
+                )
+            ),
+        )
+
+    def about_answer(
+        self, question_id: str, content_markdown: str, mode: str, reason: str
+    ) -> dict[str, object]:
+        edited_by = self.core_service.actor.actor_id or "assistant-mcp"
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._about().set_answer(
+                    _parse_identifier(question_id, "question_id"),
+                    content_markdown,
+                    mode=mode,
+                    edited_by=edited_by,
+                    reason=reason,
+                )
+            ),
+        )
+
+    def about_question_add(
+        self, prompt: str, section: str, hint: str | None, scope: str
+    ) -> dict[str, object]:
+        if scope not in ("PERSONAL", "WORK"):
+            raise ValidationError("scope must be PERSONAL or WORK")
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._about().create_question(
+                    prompt,
+                    section,
+                    hint=hint,
+                    scope=Scope(scope),
+                    origin="ASSISTANT",
+                )
+            ),
+        )
 
     def _memories(self) -> MemoryService:
         return MemoryService(self.core_service.repository, actor=self.core_service.actor)
@@ -1551,6 +1613,62 @@ def build_server(
         sends both to Discord and email itself; do not send or post the digest yourself."""
         _validate_text(markdown, "markdown", maximum_length=40_000)
         return call_service(lambda service: service.digest_save(_parse_day(day), markdown))
+
+    @tool(name="assistant.about.list")
+    def about_list(
+        section: str | None = None, scope: str | None = None, unanswered: bool = False
+    ) -> dict[str, object]:
+        """James's About Me questions and any answers he has given, grouped by section.
+
+        Read-only. section is an exact section name; scope is PERSONAL or WORK; unanswered
+        limits the list to questions with no answer yet. Answers are words James dictated or
+        approved. Do not draft, guess, or fill one in from his other notes.
+        """
+        if section is not None:
+            _validate_text(section, "section", maximum_length=200)
+        if scope is not None and scope not in ("PERSONAL", "WORK"):
+            raise ValidationError("scope must be PERSONAL or WORK")
+        return call_service(lambda service: service.about_list(section, scope, unanswered))
+
+    @tool(name="assistant.about.answer")
+    def about_answer(
+        question_id: str, content_markdown: str, reason: str, mode: str = "append"
+    ) -> dict[str, object]:
+        """Save words James dictated or approved as the answer to one About Me question.
+
+        mode is append (the default: add to what is already written) or replace (only when he
+        asks to rewrite the answer). Never invent an answer from other notes. reason says why
+        this text is his. question_id comes from assistant.about.list.
+        """
+        _parse_identifier(question_id, "question_id")
+        _validate_text(content_markdown, "content_markdown", maximum_length=500_000)
+        _validate_text(reason, "reason", maximum_length=500)
+        if mode not in ("append", "replace"):
+            raise ValidationError("mode must be append or replace")
+        return call_service(
+            lambda service: service.about_answer(question_id, content_markdown, mode, reason)
+        )
+
+    @tool(name="assistant.about.question_add")
+    def about_question_add(
+        prompt: str, section: str, hint: str | None = None, scope: str = "PERSONAL"
+    ) -> dict[str, object]:
+        """Add one About Me question. A new section name creates a section. origin is ASSISTANT.
+
+        scope is PERSONAL or WORK. hint is the short cue shown under the prompt. The question
+        is placed at the end of its section.
+        """
+        _validate_text(prompt, "prompt", maximum_length=2_000)
+        _validate_text(section, "section", maximum_length=200)
+        if hint is not None and hint.strip():
+            _validate_text(hint, "hint", maximum_length=1_000)
+        else:
+            hint = None
+        if scope not in ("PERSONAL", "WORK"):
+            raise ValidationError("scope must be PERSONAL or WORK")
+        return call_service(
+            lambda service: service.about_question_add(prompt, section, hint, scope)
+        )
 
     @tool(name="assistant.memory.add")
     def memory_add(

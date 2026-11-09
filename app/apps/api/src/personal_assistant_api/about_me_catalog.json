@@ -1,0 +1,282 @@
+[
+  {
+    "seed_key": "origins.grew-up",
+    "section": "Origins and formative experiences",
+    "scope": "PERSONAL",
+    "sort_order": 0,
+    "prompt": "What part of where you grew up still shows up in how you live now?",
+    "hint": "A place, a habit, a way of talking, something you rebelled against."
+  },
+  {
+    "seed_key": "origins.direction",
+    "section": "Origins and formative experiences",
+    "scope": "PERSONAL",
+    "sort_order": 1,
+    "prompt": "Tell the story of an experience that changed the direction of your life. What was different afterward?",
+    "hint": "Write it as a story: before, the moment, after."
+  },
+  {
+    "seed_key": "origins.taught",
+    "section": "Origins and formative experiences",
+    "scope": "PERSONAL",
+    "sort_order": 2,
+    "prompt": "Who taught you something early on that you still use, and what was it?",
+    "hint": "A parent, coach, teacher, boss, or someone unexpected."
+  },
+  {
+    "seed_key": "origins.hard-stretch",
+    "section": "Origins and formative experiences",
+    "scope": "PERSONAL",
+    "sort_order": 3,
+    "prompt": "What hard stretch did you come through, and what did it teach you about yourself?",
+    "hint": "Only as much detail as you are comfortable an assistant reading."
+  },
+  {
+    "seed_key": "taste.small-things",
+    "section": "Likes, dislikes and taste",
+    "scope": "PERSONAL",
+    "sort_order": 4,
+    "prompt": "What small things reliably make a day better for you?",
+    "hint": "The coffee, the playlist, the quiet hour, the walk."
+  },
+  {
+    "seed_key": "taste.irritations",
+    "section": "Likes, dislikes and taste",
+    "scope": "PERSONAL",
+    "sort_order": 5,
+    "prompt": "What gets under your skin faster than it probably should?",
+    "hint": "Pet peeves count. So do bigger irritations."
+  },
+  {
+    "seed_key": "taste.design",
+    "section": "Likes, dislikes and taste",
+    "scope": "PERSONAL",
+    "sort_order": 6,
+    "prompt": "Describe your taste in design, objects and spaces. What do you find beautiful, and what feels wrong?",
+    "hint": "Rooms, tools, cars, interfaces, clothes."
+  },
+  {
+    "seed_key": "taste.media",
+    "section": "Likes, dislikes and taste",
+    "scope": "PERSONAL",
+    "sort_order": 7,
+    "prompt": "Which books, shows, films, music or podcasts have stuck with you, and why those?",
+    "hint": "The why matters more than the list."
+  },
+  {
+    "seed_key": "food.perfect-meal",
+    "section": "Food and drink",
+    "scope": "PERSONAL",
+    "sort_order": 8,
+    "prompt": "Describe a perfect meal from start to finish: where, with whom, and what is on the table.",
+    "hint": "Home cooking or a restaurant, everyday or special occasion."
+  },
+  {
+    "seed_key": "food.avoid",
+    "section": "Food and drink",
+    "scope": "PERSONAL",
+    "sort_order": 9,
+    "prompt": "What foods or drinks do you avoid, and is that taste, principle, or how they make you feel?",
+    "hint": "Allergies and hard limits belong here too."
+  },
+  {
+    "seed_key": "food.travel-fallback",
+    "section": "Food and drink",
+    "scope": "PERSONAL",
+    "sort_order": 10,
+    "prompt": "When you are traveling and tired, what do you want to eat?",
+    "hint": "The fallback order that never disappoints."
+  },
+  {
+    "seed_key": "routines.ordinary-day",
+    "section": "Routines, energy and health boundaries",
+    "scope": "PERSONAL",
+    "sort_order": 11,
+    "prompt": "Walk through a good ordinary day: when you wake, when you are sharpest, and when you fade.",
+    "hint": "Weekday and weekend can differ."
+  },
+  {
+    "seed_key": "routines.energy",
+    "section": "Routines, energy and health boundaries",
+    "scope": "PERSONAL",
+    "sort_order": 12,
+    "prompt": "What drains your energy, and what restores it?",
+    "hint": "People, kinds of work, environments, activities."
+  },
+  {
+    "seed_key": "routines.health-limits",
+    "section": "Routines, energy and health boundaries",
+    "scope": "PERSONAL",
+    "sort_order": 13,
+    "prompt": "What health or energy limits should anyone planning your time work around?",
+    "hint": "Keep it high level. No diagnoses needed."
+  },
+  {
+    "seed_key": "people.who-matters",
+    "section": "People and relationships",
+    "scope": "PERSONAL",
+    "sort_order": 14,
+    "prompt": "Who matters most in your life right now, and what role does each of them play?",
+    "hint": "Names you are comfortable sharing. Contact details stay in People."
+  },
+  {
+    "seed_key": "people.friend",
+    "section": "People and relationships",
+    "scope": "PERSONAL",
+    "sort_order": 15,
+    "prompt": "What do you value most in a friend, and is it different in a colleague?",
+    "hint": "Loyalty, candor, humor, reliability, something else."
+  },
+  {
+    "seed_key": "people.show-up",
+    "section": "People and relationships",
+    "scope": "PERSONAL",
+    "sort_order": 16,
+    "prompt": "How do you like to show up for the people close to you?",
+    "hint": "What you do when someone you care about needs you."
+  },
+  {
+    "seed_key": "places.home",
+    "section": "Places and travel",
+    "scope": "PERSONAL",
+    "sort_order": 17,
+    "prompt": "Which places feel like home, and what makes them feel that way?",
+    "hint": "Cities, rooms, landscapes, a particular chair."
+  },
+  {
+    "seed_key": "places.go-back",
+    "section": "Places and travel",
+    "scope": "PERSONAL",
+    "sort_order": 18,
+    "prompt": "Where would you go back to tomorrow, and what would you do first?",
+    "hint": "The first afternoon matters."
+  },
+  {
+    "seed_key": "places.great-trip",
+    "section": "Places and travel",
+    "scope": "PERSONAL",
+    "sort_order": 19,
+    "prompt": "What makes a trip great for you rather than merely fine?",
+    "hint": "Pace, lodging, food, company, how much is planned."
+  },
+  {
+    "seed_key": "work.what-you-do",
+    "section": "Work identity",
+    "scope": "WORK",
+    "sort_order": 20,
+    "prompt": "How would you describe what you do to someone outside your field, and how do you describe it to yourself?",
+    "hint": "The title and the truth can differ."
+  },
+  {
+    "seed_key": "work.proudest",
+    "section": "Work identity",
+    "scope": "WORK",
+    "sort_order": 21,
+    "prompt": "What work are you proudest of, and what made it matter?",
+    "hint": "A project, a team, a fire you put out."
+  },
+  {
+    "seed_key": "work.energy",
+    "section": "Work identity",
+    "scope": "WORK",
+    "sort_order": 22,
+    "prompt": "Which kinds of work give you energy, and which do you do well but do not care for?",
+    "hint": "Be honest about the second list."
+  },
+  {
+    "seed_key": "work.five-years",
+    "section": "Work identity",
+    "scope": "WORK",
+    "sort_order": 23,
+    "prompt": "How do you want to be known professionally five years from now?",
+    "hint": "Reputation, role, craft."
+  },
+  {
+    "seed_key": "values.principles",
+    "section": "Values and dealbreakers",
+    "scope": "PERSONAL",
+    "sort_order": 24,
+    "prompt": "What principles do you try to live by, even when they cost you something?",
+    "hint": "Examples of when they cost you help."
+  },
+  {
+    "seed_key": "values.dealbreaker",
+    "section": "Values and dealbreakers",
+    "scope": "PERSONAL",
+    "sort_order": 25,
+    "prompt": "What is a dealbreaker for you in work, in people, or in the things you buy?",
+    "hint": "The line you will not cross or tolerate."
+  },
+  {
+    "seed_key": "values.believe",
+    "section": "Values and dealbreakers",
+    "scope": "PERSONAL",
+    "sort_order": 26,
+    "prompt": "What do you believe that most people around you do not?",
+    "hint": "Small or large."
+  },
+  {
+    "seed_key": "humor.laugh",
+    "section": "Humor, learning and creativity",
+    "scope": "PERSONAL",
+    "sort_order": 27,
+    "prompt": "What makes you laugh? Describe your sense of humor.",
+    "hint": "Dry, absurd, physical, wordplay; who makes you laugh."
+  },
+  {
+    "seed_key": "humor.learn",
+    "section": "Humor, learning and creativity",
+    "scope": "PERSONAL",
+    "sort_order": 28,
+    "prompt": "How do you learn best, and what does a learning session that works look like?",
+    "hint": "Reading, doing, teaching, breaking things, quizzes."
+  },
+  {
+    "seed_key": "humor.making",
+    "section": "Humor, learning and creativity",
+    "scope": "PERSONAL",
+    "sort_order": 29,
+    "prompt": "What are you building or making for the joy of it, and what do you want to make next?",
+    "hint": "Projects at home, in code, in the garage."
+  },
+  {
+    "seed_key": "humor.curious",
+    "section": "Humor, learning and creativity",
+    "scope": "PERSONAL",
+    "sort_order": 30,
+    "prompt": "What are you curious about lately that has nothing to do with work?",
+    "hint": "The rabbit holes."
+  },
+  {
+    "seed_key": "help.well",
+    "section": "How I like to be helped",
+    "scope": "PERSONAL",
+    "sort_order": 31,
+    "prompt": "When a person or an assistant helps you well, what does that look like?",
+    "hint": "Format, tone, timing, how much initiative."
+  },
+  {
+    "seed_key": "help.never",
+    "section": "How I like to be helped",
+    "scope": "PERSONAL",
+    "sort_order": 32,
+    "prompt": "What should someone helping you never do?",
+    "hint": "The habits that waste your time or erode trust."
+  },
+  {
+    "seed_key": "help.bad-news",
+    "section": "How I like to be helped",
+    "scope": "PERSONAL",
+    "sort_order": 33,
+    "prompt": "How do you want to hear bad news, or be pushed back on?",
+    "hint": "Directly, with options, in writing, in person."
+  },
+  {
+    "seed_key": "help.overloaded",
+    "section": "How I like to be helped",
+    "scope": "PERSONAL",
+    "sort_order": 34,
+    "prompt": "When you are overloaded, what kind of help actually lands?",
+    "hint": "And what makes it worse."
+  }
+]

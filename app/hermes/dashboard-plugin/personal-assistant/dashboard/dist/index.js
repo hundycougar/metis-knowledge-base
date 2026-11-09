@@ -2329,6 +2329,331 @@
         })) : null);
   }
 
+  // ------------------------------------------------------------------ About
+  // Biographer questions. The catalog is data (seeded when this tab opens), and each answer
+  // is Markdown saved through the same service the agent uses. Export is client-side.
+  function aboutEditorName(id) {
+    if (!id || id === "dashboard") return "you";
+    if (id === "noodle") return "Noodle";
+    if (id === "assistant-mcp") return "Hermes";
+    return id;
+  }
+  function aboutWhen(iso) {
+    const when = new Date(iso);
+    return isNaN(when.getTime()) ? (iso || "") : when.toLocaleString();
+  }
+  function aboutEditedLine(answer) {
+    if (!answer) return "";
+    return "Last edited by " + aboutEditorName(answer.edited_by) + " · " + aboutWhen(answer.edited_at);
+  }
+  function aboutHasAnswer(q) {
+    return !!(q.answer && String(q.answer.markdown || "").trim());
+  }
+  function aboutExportQuestions(data, includeArchived) {
+    const all = [];
+    (data.sections || []).forEach(function (section) {
+      (section.questions || []).forEach(function (q) { all.push(q); });
+    });
+    if (includeArchived) (data.archived || []).forEach(function (q) { all.push(Object.assign({ archived: true }, q)); });
+    all.sort(function (a, b) { return a.sort_order - b.sort_order; });
+    return all;
+  }
+  function aboutMarkdown(data, includeArchived) {
+    const lines = [];
+    let section = null;
+    aboutExportQuestions(data, includeArchived).forEach(function (q) {
+      if (q.section !== section) {
+        section = q.section;
+        lines.push("## " + section, "");
+      }
+      lines.push("### " + q.prompt, "");
+      if (q.hint) lines.push("*" + q.hint + "*", "");
+      if (aboutHasAnswer(q)) {
+        lines.push(String(q.answer.markdown).replace(/\s+$/, ""), "", "*" + aboutEditedLine(q.answer) + "*", "");
+      }
+    });
+    return lines.join("\n").replace(/\n*$/, "\n");
+  }
+  function aboutJson(data, includeArchived) {
+    const questions = aboutExportQuestions(data, includeArchived);
+    return JSON.stringify({
+      questions: questions.map(function (q) {
+        return {
+          id: q.id, section: q.section, prompt: q.prompt, hint: q.hint || null,
+          sort_order: q.sort_order, scope: q.scope, origin: q.origin, archived: !!q.archived,
+        };
+      }),
+      answers: questions.filter(aboutHasAnswer).map(function (q) {
+        return {
+          question_id: q.id, markdown: q.answer.markdown,
+          edited_by: q.answer.edited_by, edited_at: q.answer.edited_at,
+        };
+      }),
+    }, null, 2) + "\n";
+  }
+  function aboutDownload(filename, text, type) {
+    const blob = new Blob([text], { type: type });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+
+  function AboutEditor(props) {
+    const initial = (props.question.answer && props.question.answer.markdown) || "";
+    const [value, setValue] = React.useState(initial);
+    const [Editor, setEditor] = React.useState(null);
+    const [editorError, setEditorError] = React.useState("");
+    const [status, setStatus] = React.useState("");
+    const valueRef = React.useRef(initial);
+    const savedRef = React.useRef(initial);
+    const timer = React.useRef(null);
+    const closing = React.useRef(false);
+    function persist(md) {
+      if (!String(md || "").trim() || md === savedRef.current) return Promise.resolve(true);
+      setStatus("Saving…");
+      return api("/about/answers/" + props.question.id, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content_markdown: md, mode: "replace" }),
+      }).then(function () { savedRef.current = md; setStatus("Saved"); return true; })
+        .catch(function (x) { setStatus(""); props.onError(x.message); return false; });
+    }
+    function schedule(md) {
+      valueRef.current = md;
+      setValue(md);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(function () { persist(md); }, 700);
+    }
+    React.useEffect(function () {
+      let alive = true;
+      loadEditor().then(function (E) {
+        if (!alive) return;
+        try { setEditor(function () { return E.createEditor(React); }); }
+        catch (x) { setEditorError(x.message); }
+      }).catch(function (x) { if (alive) setEditorError(x.message); });
+      return function () {
+        alive = false;
+        clearTimeout(timer.current);
+        if (!closing.current) persist(valueRef.current);
+      };
+    }, []);
+    function done() {
+      closing.current = true;
+      clearTimeout(timer.current);
+      persist(valueRef.current).then(function (ok) { if (ok !== false) props.onClose(); });
+    }
+    return h("div", { className: "space-y-2" },
+      editorError || !Editor
+        ? h("textarea", {
+            className: inputCls + " metis-about-answer", rows: 8, value: value, autoFocus: true,
+            placeholder: "Write in Markdown. This saves as you go.",
+            onChange: function (e) { schedule(e.target.value); },
+          })
+        : h("div", { className: "metis-doc border", style: { minHeight: "10rem", padding: "1rem" } },
+            h(Editor, {
+              getValue: function () { return valueRef.current; },
+              onChange: schedule, uploadImage: uploadImageForNote,
+            })),
+      h("div", { className: "flex gap-2 items-center" },
+        h("button", { className: primaryCls, type: "button", onClick: done }, "Done"),
+        status ? h("span", { className: "text-xs text-muted-foreground" }, status) : null));
+  }
+
+  function AboutQuestion(props) {
+    const q = props.question;
+    const [editing, setEditing] = React.useState(false);
+    const [fields, setFields] = React.useState(null);
+    function patch(body) {
+      return api("/about/questions/" + q.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }).then(function () { props.onChanged(); }).catch(function (x) { props.onError(x.message); });
+    }
+    function saveFields() {
+      const current = fields || { prompt: q.prompt, hint: q.hint || "", section: q.section, scope: q.scope };
+      patch({
+        prompt: current.prompt, hint: current.hint, section: current.section, scope: current.scope,
+      }).then(function () { setFields(null); });
+    }
+    const manageFields = props.manage ? (fields || {
+      prompt: q.prompt, hint: q.hint || "", section: q.section, scope: q.scope,
+    }) : null;
+    function setField(key, value) {
+      const next = Object.assign({}, manageFields);
+      next[key] = value;
+      setFields(next);
+    }
+    return h("div", { className: "rounded-md border p-3 space-y-2", "data-about-question": q.id },
+      props.manage ? h("div", { className: "space-y-2" },
+        h("input", {
+          className: inputCls, "data-about-prompt": "1", value: manageFields.prompt,
+          onChange: function (e) { setField("prompt", e.target.value); },
+        }),
+        h("input", {
+          className: inputCls, value: manageFields.hint, placeholder: "Hint",
+          onChange: function (e) { setField("hint", e.target.value); },
+        }),
+        h("div", { className: "flex gap-2 flex-wrap" },
+          h("input", {
+            className: inputCls, style: { flex: 1 }, value: manageFields.section,
+            onChange: function (e) { setField("section", e.target.value); },
+          }),
+          h("select", {
+            className: inputCls, style: { maxWidth: "9rem" }, value: manageFields.scope,
+            onChange: function (e) { setField("scope", e.target.value); },
+          }, h("option", { value: "PERSONAL" }, "Personal"), h("option", { value: "WORK" }, "Work"))),
+        h("div", { className: "flex gap-2 flex-wrap" },
+          h("button", { className: primaryCls, type: "button", onClick: saveFields }, "Save question"),
+          h("button", { className: btnCls, type: "button", disabled: props.index === 0, onClick: function () { props.onMove(-1); } }, "Up"),
+          h("button", { className: btnCls, type: "button", disabled: props.index === props.last, onClick: function () { props.onMove(1); } }, "Down"),
+          h("button", { className: btnCls, type: "button", onClick: function () { patch({ archived: true }); } }, "Archive")))
+        : h("div", { className: "text-sm font-medium" }, q.prompt,
+            q.scope === "WORK" ? h("span", { className: "metis-badge", style: { marginLeft: ".4rem" } }, "work") : null),
+      q.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, q.hint) : null,
+      editing ? h(AboutEditor, {
+        question: q, onClose: function () { setEditing(false); props.onChanged(); }, onError: props.onError,
+      }) : h("div", { className: "space-y-1" },
+        aboutHasAnswer(q) ? h(BriefMarkdown, { text: q.answer.markdown }) : null,
+        aboutHasAnswer(q) ? h("div", { className: "text-xs text-muted-foreground" }, aboutEditedLine(q.answer)) : null,
+        h("button", {
+          className: btnCls, type: "button", onClick: function () { setEditing(true); },
+        }, aboutHasAnswer(q) ? "Edit" : "Answer")));
+  }
+
+  function About() {
+    const [data, setData] = React.useState(null);
+    const [filter, setFilter] = React.useState("all");
+    const [manage, setManage] = React.useState(false);
+    const [includeArchived, setIncludeArchived] = React.useState(false);
+    const [msg, setMsg] = React.useState("");
+    const [err, setErr] = React.useState(false);
+    const [drafts, setDrafts] = React.useState({});
+    function say(text, isErr) { setMsg(text); setErr(!!isErr); }
+    function load() {
+      api("/about").then(function (d) { setData(d); }).catch(function (x) { say(x.message, true); });
+    }
+    React.useEffect(load, []);
+    if (!data) {
+      return h("div", { className: "space-y-3" },
+        h("h2", { className: "text-lg font-semibold" }, "About"),
+        err ? h(Notice, { text: msg, error: true }) : h("p", { className: "text-sm text-muted-foreground" }, "Loading…"));
+    }
+    const active = [];
+    (data.sections || []).forEach(function (section) {
+      (section.questions || []).forEach(function (q) { active.push(q); });
+    });
+    const indexOf = {};
+    active.forEach(function (q, i) { indexOf[q.id] = i; });
+    function shown(q) {
+      if (filter === "answered") return aboutHasAnswer(q);
+      if (filter === "unanswered") return !aboutHasAnswer(q);
+      return true;
+    }
+    function move(id, delta) {
+      const ids = active.map(function (q) { return q.id; });
+      const i = ids.indexOf(id);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      const next = ids.slice();
+      const swap = next[i];
+      next[i] = next[j];
+      next[j] = swap;
+      post("/about/questions/reorder", { ids: next }).then(load).catch(function (x) { say(x.message, true); });
+    }
+    function addQuestion(section, scope) {
+      const draft = drafts[section] || { prompt: "", hint: "", scope: scope || "PERSONAL" };
+      post("/about/questions", {
+        prompt: draft.prompt, hint: draft.hint, section: section, scope: draft.scope,
+      }).then(function () {
+        const cleared = Object.assign({}, drafts);
+        cleared[section] = { prompt: "", hint: "", scope: draft.scope };
+        setDrafts(cleared);
+        load();
+      }).catch(function (x) { say(x.message, true); });
+    }
+    const filters = [["all", "All"], ["unanswered", "Unanswered"], ["answered", "Answered"]];
+    return h("div", { className: "space-y-4" },
+      h("div", { className: "metis-tasks-toolbar" },
+        h("div", { className: "flex items-baseline gap-2" },
+          h("h2", { className: "text-lg font-semibold" }, "About"),
+          h("span", { className: "text-xs text-muted-foreground" }, data.answered + " of " + data.total + " answered")),
+        h("div", { className: "metis-toolbar-actions" },
+          filters.map(function (item) {
+            return h("button", {
+              key: item[0], type: "button", onClick: function () { setFilter(item[0]); },
+              className: "metis-view-chip" + (filter === item[0] ? " active" : ""),
+            }, item[1]);
+          }),
+          h("button", { className: btnCls, type: "button", onClick: function () { aboutDownload("about-me.md", aboutMarkdown(data, includeArchived), "text/markdown"); } }, "Export Markdown"),
+          h("button", { className: btnCls, type: "button", onClick: function () { aboutDownload("about-me.json", aboutJson(data, includeArchived), "application/json"); } }, "Export JSON"),
+          h("label", { className: "flex items-center gap-1 text-sm" },
+            h("input", { type: "checkbox", checked: includeArchived, onChange: function (e) { setIncludeArchived(e.target.checked); } }),
+            "Include archived"),
+          h("button", {
+            className: manage ? primaryCls : btnCls, type: "button", onClick: function () { setManage(!manage); },
+          }, manage ? "Done managing" : "Manage questions"))),
+      h(Notice, { text: msg, error: err }),
+      (data.sections || []).map(function (section) {
+        const visible = (section.questions || []).filter(shown);
+        if (!visible.length && !manage) return null;
+        const draft = drafts[section.name] || { prompt: "", hint: "", scope: (section.questions[0] && section.questions[0].scope) || "PERSONAL" };
+        return h("details", { key: section.name, open: true, className: "space-y-2" },
+          h("summary", { className: "text-sm font-medium", style: { cursor: "pointer" } },
+            section.name + " (" + section.answered + " of " + section.total + ")"),
+          h("div", { className: "space-y-2 mt-2" },
+            visible.map(function (q) {
+              return h(AboutQuestion, {
+                key: q.id, question: q, manage: manage, index: indexOf[q.id], last: active.length - 1,
+                onChanged: load, onError: function (text) { say(text, true); },
+                onMove: function (delta) { move(q.id, delta); },
+              });
+            }),
+            manage ? h("form", {
+              className: "rounded-md border border-dashed p-3 space-y-2",
+              onSubmit: function (e) { e.preventDefault(); addQuestion(section.name, draft.scope); },
+            },
+              h("div", { className: "text-xs text-muted-foreground" }, "Add a question to this section"),
+              h("input", {
+                className: inputCls, placeholder: "New question", value: draft.prompt,
+                onChange: function (e) {
+                  const next = Object.assign({}, drafts);
+                  next[section.name] = Object.assign({}, draft, { prompt: e.target.value });
+                  setDrafts(next);
+                },
+              }),
+              h("div", { className: "flex gap-2" },
+                h("input", {
+                  className: inputCls, placeholder: "Hint (optional)", value: draft.hint,
+                  onChange: function (e) {
+                    const next = Object.assign({}, drafts);
+                    next[section.name] = Object.assign({}, draft, { hint: e.target.value });
+                    setDrafts(next);
+                  },
+                }),
+                h("button", { className: primaryCls, type: "submit" }, "Add question"))) : null));
+      }),
+      (data.archived || []).length ? h("details", { className: "rounded-md border p-3" },
+        h("summary", { className: "text-sm font-medium", style: { cursor: "pointer" } },
+          "Archived (" + data.archived.length + ")"),
+        h("div", { className: "space-y-2 mt-2" }, data.archived.map(function (q) {
+          return h("div", { key: q.id, className: "rounded-md border p-3 space-y-1" },
+            h("div", { className: "text-sm font-medium" }, q.prompt),
+            q.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, q.hint) : null,
+            aboutHasAnswer(q) ? h(BriefMarkdown, { text: q.answer.markdown }) : null,
+            h("button", {
+              className: btnCls, type: "button",
+              onClick: function () {
+                api("/about/questions/" + q.id, {
+                  method: "PATCH", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ archived: false }),
+                }).then(load).catch(function (x) { say(x.message, true); });
+              },
+            }, "Restore"));
+        }))) : null);
+  }
+
   function MetisPage() {
     const [view, setView] = React.useState("daily");
     const [nonce, setNonce] = React.useState(0);
@@ -2342,7 +2667,7 @@
     }
     React.useEffect(loadCounts, []);
     const tabs = [["daily", "Daily"], ["today", "Today"], ["tasks", "Tasks"], ["review", "Review" + (pending ? " (" + pending + ")" : "")],
-                  ["memories", "Memories"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
+                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
     return h("div", { className: "space-y-4 metis-root" },
       h("div", null,
         h("h1", { className: "text-xl font-semibold" }, "Metis"),
@@ -2356,6 +2681,7 @@
       view === "tasks" ? h(Tasks, { key: "k" + nonce }) : null,
       view === "review" ? h(Review, { onCounts: loadCounts }) : null,
       view === "memories" ? h(Memories, null) : null,
+      view === "about" ? h(About, null) : null,
       view === "people" ? h(People, { key: "p" + nonce, onOpenMap: function (node) { setMapCenter(node); setView("map"); } }) : null,
       view === "map" ? h(MindMap, { key: "m" + (mapCenter || ""), initialCenter: mapCenter }) : null,
       view === "travel" ? h(Travel, null) : null,

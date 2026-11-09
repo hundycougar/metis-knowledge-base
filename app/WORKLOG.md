@@ -6,6 +6,24 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-09 — Cursor Grok — About Me
+
+- Why: James approved the About Me design the same day ("lets do it"), including the recommended
+  defaults. Questions should be editable without a deploy; answers are Markdown he writes or
+  dictates, searchable and exportable.
+- Now: migration `0037_about_questions` (head was `0036_activity`). `AboutMeService` seeds 35
+  questions idempotently, and answers are `ABOUT` knowledge documents (one per question) written
+  through `KnowledgeService`. Dashboard About tab (after Memories) and MCP
+  `assistant.about.list` / `assistant.about.answer` / `assistant.about.question_add`. ABOUT is
+  hidden from the Knowledge list and the knowledge-items extractor, and still searchable.
+  Opening the About tab seeds missing catalog rows. No deploy.
+- Evidence: `uv run pytest tests/test_about_me.py` and the MCP allowlist test;
+  `node dist/test-about-me.js` (answer, Noodle attribution, reorder, archive, markdown and JSON
+  export) and `node dist/test-knowledge-autosave.js` still passes.
+- Loose ends: `ui/` is a separate Metis UI image and plugin copy; this change is only in `app/`.
+  Embeddings are not generated on save (chunks are); the existing embedder worker indexes them.
+  No Hermes context-file line: that file is not in this repo. Not deployed.
+
 ## 2026-10-22 — Claude Code — Triage rule: Uber receipts are travel
 
 - Why: owner said Uber receipts should be kept as travel items; qwen flash proposed DISCARD for both

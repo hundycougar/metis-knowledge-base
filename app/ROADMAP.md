@@ -6,7 +6,10 @@ Update it when priorities change; record *what was done* in `WORKLOG.md`, not he
 Owner goals, budget and preferences: see "Owner Context" in `AGENTS.md`.
 
 ## Now
-1. **Capture channels + propose-then-approve triage** — `docs/plans/2026-09-27-capture-channels.md`.
+1. **About Me** (in review, not deployed) — `docs/plans/2026-11-about-me.md`.
+   Biographer questions in the dashboard About tab. Questions are data; each answer is an ABOUT
+   knowledge document. Approved 2026-11-09.
+2. **Capture channels + propose-then-approve triage** — `docs/plans/2026-09-27-capture-channels.md`.
    Shipped: C1 endpoint, C2 Android share, C3 link enrichment, C6 triage. C7 Discord digest + ntfy
    push, C5 Discord `#capture` shipped. C4 email (`hundycougar+metis@gmail.com`) and
    C7 email digest live. Capture plan complete; next: meeting transcription, security items.
