@@ -302,7 +302,11 @@ class KnowledgeRepository(CoreRepository):
     def list_documents(
         self, offset: int, limit: int, document_type: str | None = None
     ) -> list[dict[str, object]]:
-        """Return newest-first document identity for the index, never the document body."""
+        """Return newest-first document identity for the index, never the document body.
+
+        ABOUT answers stay out of this list unless ``document_type`` is ABOUT. Search does not
+        use this filter.
+        """
         statement = text(
             """
             SELECT kd.id, kd.title, kd.document_type, e.updated_at,
@@ -316,6 +320,7 @@ class KnowledgeRepository(CoreRepository):
             JOIN entities AS e ON e.id = kd.id
             WHERE e.archived_at IS NULL
               AND (CAST(:document_type AS text) IS NULL OR kd.document_type = :document_type)
+              AND (CAST(:document_type AS text) IS NOT NULL OR kd.document_type <> 'ABOUT')
             ORDER BY e.updated_at DESC, kd.id
             OFFSET :offset
             LIMIT :limit

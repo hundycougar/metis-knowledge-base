@@ -14,6 +14,7 @@ import sys
 from datetime import UTC, datetime
 from uuid import UUID
 
+from personal_assistant_api.about_me import AboutMeService, AboutRepository
 from personal_assistant_api.core import (
     AuditActor,
     CoreRepository,
@@ -343,6 +344,70 @@ def reject_proposal(session, args):
     return {"id": args["proposal_id"]}
 
 
+def _about(session):
+    return AboutMeService(AboutRepository(session), ACTOR, _knowledge(session))
+
+
+def about_list(session, args):
+    """Seed missing catalog questions, then return the About tab payload."""
+    service = _about(session)
+    if args.get("seed", True):
+        service.seed()
+    return service.list(
+        section=args.get("section") or None,
+        scope=args.get("scope") or None,
+        unanswered=bool(args.get("unanswered")),
+        include_archived=bool(args.get("include_archived")),
+    )
+
+
+def about_question_add(session, args):
+    question = _about(session).create_question(
+        args["prompt"],
+        args["section"],
+        hint=args.get("hint") or None,
+        scope=args.get("scope") or "PERSONAL",
+        origin="OWNER",
+    )
+    return {"id": str(question["id"])}
+
+
+def about_question_update(session, args):
+    service = _about(session)
+    question_id = UUID(args["question_id"])
+    if args.get("archived") is True:
+        question = service.archive(question_id, "archived from dashboard")
+    elif args.get("archived") is False:
+        question = service.restore(question_id, "restored from dashboard")
+    else:
+        changes = {
+            key: args[key] for key in ("prompt", "hint", "section", "scope") if key in args
+        }
+        question = service.update_question(question_id, changes)
+    return {"id": str(question["id"]), "archived": question["archived"]}
+
+
+def about_reorder(session, args):
+    _about(session).reorder([UUID(item) for item in args.get("ids") or []])
+    return {"ids": list(args.get("ids") or [])}
+
+
+def about_answer(session, args):
+    question = _about(session).set_answer(
+        UUID(args["question_id"]),
+        args.get("content_markdown") or "",
+        mode=args.get("mode") or "replace",
+        edited_by="dashboard",
+        reason=args.get("reason") or "edited from dashboard",
+    )
+    answer = question["answer"] or {}
+    return {
+        "question_id": str(question["id"]),
+        "edited_by": answer.get("edited_by"),
+        "edited_at": answer.get("edited_at"),
+    }
+
+
 def _memories(session):
     return MemoryService(CoreRepository(session), actor=ACTOR)
 
@@ -589,6 +654,11 @@ OPS = {
     "note_opened": note_opened,
     "daily": daily,
     "system_alerts": system_alerts,
+    "about_list": about_list,
+    "about_question_add": about_question_add,
+    "about_question_update": about_question_update,
+    "about_reorder": about_reorder,
+    "about_answer": about_answer,
 }
 
 REPLY_MARK = "@@harness-reply@@ "

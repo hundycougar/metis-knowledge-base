@@ -280,7 +280,7 @@ def _audit_value(value: object) -> object:
 
 
 # Tags set by code (never offered to models as topic tags).
-SYSTEM_TAGS = ("daily-view", "low-value", "ai-digest", "knowledge-import")
+SYSTEM_TAGS = ("daily-view", "low-value", "ai-digest", "knowledge-import", "about-me")
 TAG_VOCABULARY_LIMIT = 200
 
 
