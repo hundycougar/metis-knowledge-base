@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from email.utils import getaddresses
 from enum import StrEnum
 from typing import cast
 from uuid import UUID, uuid4
@@ -247,6 +249,76 @@ class ValidationError(Exception):
     pass
 
 
+class ConflictError(Exception):
+    """More than one canonical row matches a lookup that must return one."""
+
+    def __init__(self, message: str, matches: list[dict[str, str]] | None = None) -> None:
+        super().__init__(message)
+        self.matches = matches or []
+
+
+# A bare address. Display names, lists, and brackets are stripped before this runs.
+_EMAIL_ADDRESS = re.compile(r"^[^@\s<>\",;]+@[^@\s<>\",;]+$")
+_EMAIL_MAX_LENGTH = 320
+_LOOKUP_PERSON_FIELDS = (
+    "id",
+    "display_name",
+    "organization",
+    "job_title",
+    "relationship_kind",
+    "email",
+    "phone",
+)
+
+
+def _semicolons_to_commas(value: str) -> str:
+    """Treat ';' as an address separator, but not inside quotes or <brackets>."""
+    chars: list[str] = []
+    quoted = False
+    angles = 0
+    for char in value:
+        if char == '"' and angles == 0:
+            quoted = not quoted
+        elif char == "<" and not quoted:
+            angles += 1
+        elif char == ">" and not quoted and angles:
+            angles -= 1
+        elif char == ";" and not quoted and angles == 0:
+            char = ","
+        chars.append(char)
+    return "".join(chars)
+
+
+def _strip_trailing_commas(value: str) -> str:
+    text = value.strip()
+    while text.endswith(","):
+        text = text[:-1].strip()
+    return text
+
+
+def _email_addresses(value: str) -> list[str]:
+    """Bare addresses in a stored email or a lookup query, casefolded, in order.
+
+    `Jane Doe <jane@example.com>` contributes the address in the brackets.
+    Commas and semicolons separate multiple addresses, including when a quoted
+    display name contains a comma. Plus-tags and domains are kept as written.
+    A query that yields more than one address is rejected by the caller; a
+    stored value matches when any of its addresses is the query address.
+    """
+    header = _strip_trailing_commas(_semicolons_to_commas(value.strip()))
+    if not header:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for _name, addr in getaddresses([header]):
+        candidate = addr.strip().casefold()
+        if not _EMAIL_ADDRESS.fullmatch(candidate) or candidate in seen:
+            continue
+        seen.add(candidate)
+        found.append(candidate)
+    return found
+
+
 @dataclass(frozen=True)
 class AuditActor:
     """Identity persisted on canonical audit events for a service invocation."""
@@ -466,6 +538,16 @@ class CoreRepository:
 
     def list_tag_names(self) -> list[str]:
         return [row[0] for row in self.session.execute(select(tags.c.name).order_by(tags.c.name))]
+
+    def list_active_people(self) -> list[dict[str, object]]:
+        return [
+            _serialize(row)
+            for row in self.session.execute(
+                select(people)
+                .join(entities, people.c.id == entities.c.id)
+                .where(entities.c.archived_at.is_(None))
+            )
+        ]
 
     def search_people(self, query: str, limit: int) -> list[dict[str, object]]:
         pattern = f"%{query}%"
@@ -1551,6 +1633,58 @@ class CoreService:
         if not 1 <= limit <= 100:
             raise ValidationError("Person search limit must be between 1 and 100")
         return self.repository.search_people(normalized_query, limit)
+
+    def lookup_person_by_email(self, email: str) -> dict[str, object]:
+        """Return the one active person whose email matches, or raise.
+
+        Matching is case-insensitive. A display-name form counts as its bare
+        address on both sides. Archived people are excluded. Several matches
+        raise ConflictError and name every match; none raise NotFoundError.
+        """
+        if len(email) > _EMAIL_MAX_LENGTH:
+            raise ValidationError(f"email must not exceed {_EMAIL_MAX_LENGTH} characters")
+        stripped = email.strip()
+        if not stripped:
+            raise ValidationError("email must not be blank")
+        addresses = _email_addresses(stripped)
+        if not addresses:
+            raise ValidationError("email must contain an email address")
+        if len(addresses) > 1:
+            raise ValidationError("email must contain exactly one address")
+        needle = addresses[0]
+        # Parsed in Python: stored values may be display-name forms or address
+        # lists, and duplicate addresses already exist, so this is not an index.
+        matches = [
+            person
+            for person in self.repository.list_active_people()
+            if isinstance(person.get("email"), str)
+            and needle in _email_addresses(str(person["email"]))
+        ]
+        if not matches:
+            raise NotFoundError(f"No person with email '{needle}'")
+        if len(matches) > 1:
+            ordered = sorted(
+                matches,
+                key=lambda person: (
+                    str(person.get("display_name") or "").casefold(),
+                    str(person["id"]),
+                ),
+            )
+            listed = [
+                {"id": str(person["id"]), "display_name": str(person.get("display_name") or "")}
+                for person in ordered
+            ]
+            summary = ", ".join(f"{item['id']} ({item['display_name']})" for item in listed)
+            raise ConflictError(
+                f"More than one person matches email '{needle}': {summary}",
+                matches=listed,
+            )
+        person = matches[0]
+        return {
+            "email": stripped,
+            "normalized_email": needle,
+            "person": {field: person.get(field) for field in _LOOKUP_PERSON_FIELDS},
+        }
 
     def update_person(
         self, person_id: UUID, changes: dict[str, object], reason: str | None = None

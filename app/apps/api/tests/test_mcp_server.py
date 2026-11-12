@@ -75,6 +75,7 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.person.create",
         "assistant.person.search",
         "assistant.person.get",
+        "assistant.person.lookup_by_email",
         "assistant.person.update",
         "assistant.priority.recommend",
         "assistant.task.list",

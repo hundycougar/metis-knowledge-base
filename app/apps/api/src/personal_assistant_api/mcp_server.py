@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -102,6 +103,7 @@ _TOOL_NAMES = {
     "assistant.person.create",
     "assistant.person.search",
     "assistant.person.get",
+    "assistant.person.lookup_by_email",
     "assistant.person.update",
     "assistant.task.list",
     "assistant.task.quick_add",
@@ -126,6 +128,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.task.history",
         "assistant.person.search",
         "assistant.person.get",
+        "assistant.person.lookup_by_email",
         "assistant.task.list",
         "assistant.knowledge.list",
         "assistant.knowledge.retrieve",
@@ -165,6 +168,8 @@ class McpToolService(Protocol):
     def search_people(self, query: str, limit: int) -> dict[str, object]: ...
 
     def get_person(self, person_id: str, include_terminal: bool) -> dict[str, object]: ...
+
+    def lookup_person_by_email(self, email: str) -> dict[str, object]: ...
 
     def update_person(
         self, person_id: str, changes: dict[str, object], reason: str
@@ -792,6 +797,12 @@ class ApplicationMcpToolService:
             ),
         )
 
+    def lookup_person_by_email(self, email: str) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self.core_service.lookup_person_by_email(email)),
+        )
+
     def update_person(
         self, person_id: str, changes: dict[str, object], reason: str
     ) -> dict[str, object]:
@@ -1041,6 +1052,38 @@ def declared_tool_names() -> set[str]:
 # Optional per-request actor id hook. mcp_http sets it so bearer-token clients (e.g. Claude Code)
 # are audited under their own id; stdio leaves it None and uses HERMES_MCP_ACTOR_ID as before.
 actor_id_resolver: Callable[[], str | None] | None = None
+# Optional per-request token scope. mcp_http sets it; "read-only" may call only
+# READ_ONLY_TOOL_NAMES. None (stdio, or a token with no scope) is unrestricted.
+token_scope_resolver: Callable[[], str | None] | None = None
+
+
+def _read_only_token_active() -> bool:
+    resolver = token_scope_resolver
+    return resolver is not None and resolver() == "read-only"
+
+
+def _reject_read_only_token(name: str) -> None:
+    if _read_only_token_active():
+        raise ValidationError(f"{name} is not available to a read-only MCP token")
+
+
+def _filter_tools_for_read_only_token(server: FastMCP) -> None:
+    """Hide write tools from tools/list while a read-only token is the caller.
+
+    FastMCP binds list_tools at init, and that handler reads the tool manager, so
+    filtering here covers both server.list_tools() and the HTTP tools/list RPC.
+    The tools stay registered: a full token on the same process can still call them,
+    and a read-only token that calls one by name gets a refusal instead of "unknown".
+    """
+    original = server._tool_manager.list_tools
+
+    def list_tools() -> list[object]:
+        tools = original()
+        if not _read_only_token_active():
+            return tools
+        return [tool for tool in tools if tool.name in READ_ONLY_TOOL_NAMES]
+
+    server._tool_manager.list_tools = list_tools  # type: ignore[method-assign]
 
 
 def hermes_mcp_actor() -> AuditActor:
@@ -1109,7 +1152,19 @@ def build_server(
         """Register a tool, unless this is a read-only server and the tool can write."""
         if read_only and name not in READ_ONLY_TOOL_NAMES:
             return lambda function: function
-        return server.tool(name=name)
+
+        def register(function: Callable[..., object]) -> Callable[..., object]:
+            if name in READ_ONLY_TOOL_NAMES:
+                return server.tool(name=name)(function)
+
+            @functools.wraps(function)
+            def guarded(*args: object, **kwargs: object) -> object:
+                _reject_read_only_token(name)
+                return function(*args, **kwargs)
+
+            return server.tool(name=name)(guarded)
+
+        return register
 
     @tool(name="assistant.task.search")
     def search_tasks(query: str, limit: int = 20) -> dict[str, object]:
@@ -2058,6 +2113,17 @@ def build_server(
         """
         return call_service(lambda service: service.get_person(person_id, include_terminal))
 
+    @tool(name="assistant.person.lookup_by_email")
+    def lookup_person_by_email(email: str) -> dict[str, object]:
+        """Find one active person by email address.
+
+        Matched case-insensitively against people.email. A display-name form such
+        as 'Jane Doe <jane@example.com>' counts as that address, on the query and
+        on the stored value. Returns the profile without notes. Fails when nobody
+        matches, or when more than one active person matches.
+        """
+        return call_service(lambda service: service.lookup_person_by_email(email))
+
     @tool(name="assistant.person.update")
     def update_person(
         person_id: str,
@@ -2238,6 +2304,7 @@ def build_server(
             raise ValidationError("limit must be an integer between 1 and 500")
         return call_service(lambda service: service.list_knowledge(document_type, limit))
 
+    _filter_tools_for_read_only_token(server)
     return server
 
 

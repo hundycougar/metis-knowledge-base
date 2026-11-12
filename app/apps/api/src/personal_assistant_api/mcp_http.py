@@ -9,10 +9,21 @@ name; only SHA-256 hashes are stored, so each client can be revoked by deleting 
 
     {"tokens": {"claude-code": {"sha256": "<hex>", "actor_id": "claude-code", "created": "..."}}}
 
+An optional ``scope`` of ``"read-only"`` limits that one token to the tools in
+``READ_ONLY_TOOL_NAMES`` (including ``assistant.person.lookup_by_email``). Omit ``scope``,
+or set it to ``"full"``, and the token can call every tool — that is what every existing
+token does, and what ``token add`` does unless you pass ``--read-only``. Any other scope
+value is rejected until you correct the file. Hand-editing the JSON is equivalent to the
+``scope`` command; the process re-reads the file when it changes.
+
+    python -m personal_assistant_api.mcp_http token add focus-lens --read-only --out /run/token
+    python -m personal_assistant_api.mcp_http token scope focus-lens read-only
+    python -m personal_assistant_api.mcp_http token scope focus-lens full
+
 Writes made through a token are audited as actor ``HERMES:<actor_id>`` (default: the client name),
 so changes by an HTTP client are distinguishable from stdio/Hermes writes. Manage tokens with
-``python -m personal_assistant_api.mcp_http token add|revoke|list`` (prints nothing secret except
-the new plaintext, which ``add`` writes only to ``--out`` with mode 600).
+``python -m personal_assistant_api.mcp_http token add|revoke|list|scope`` (prints nothing secret
+except the new plaintext, which ``add`` writes only to ``--out`` with mode 600).
 """
 
 from __future__ import annotations
@@ -47,6 +58,21 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+_INVALID_SCOPE = object()
+
+
+def _token_scope(entry: dict[str, Any]) -> str | None | object:
+    """None means unrestricted. Unknown values are rejected, not treated as full access."""
+    if "scope" not in entry or entry.get("scope") is None:
+        return None
+    scope = entry.get("scope")
+    if scope == "full":
+        return None
+    if scope == "read-only":
+        return "read-only"
+    return _INVALID_SCOPE
+
+
 class TokenStore:
     """Hashed named bearer tokens, reloaded when the file's mtime/size changes. Fails closed."""
 
@@ -79,14 +105,30 @@ class TokenStore:
                 self._stamp = stamp
             return self._entries
 
-    def authenticate(self, token: str) -> tuple[str, str] | None:
-        """Return (client name, actor id) for a valid token, else None (constant-time compare)."""
+    def authenticate(self, token: str) -> tuple[str, str, str | None] | None:
+        """Return (client name, actor id, scope) for a valid token, else None.
+
+        scope is ``"read-only"`` or None (unrestricted). Comparison still walks every
+        entry. A matching entry whose scope is neither full nor read-only is rejected.
+        """
         digest = _hash(token)
-        match: tuple[str, str] | None = None
+        match: tuple[str, str, str | None] | None = None
+        rejected = False
         for name, entry in self._load().items():
-            if hmac.compare_digest(digest, entry["sha256"]):
-                match = (name, str(entry.get("actor_id") or name))
-        return match
+            if not hmac.compare_digest(digest, str(entry["sha256"])):
+                continue
+            scope = _token_scope(entry)
+            if scope is _INVALID_SCOPE:
+                logger.error(
+                    "mcp_http: token %s has unknown scope %r; rejecting",
+                    name,
+                    entry.get("scope"),
+                )
+                rejected = True
+                match = None
+            elif not rejected:
+                match = (name, str(entry.get("actor_id") or name), scope)  # type: ignore[arg-type]
+        return None if rejected else match
 
 
 def request_actor_id() -> str | None:
@@ -101,6 +143,21 @@ def request_actor_id() -> str | None:
         client = scope.get(_SCOPE_KEY)
         if isinstance(client, dict) and isinstance(client.get("actor_id"), str):
             return client["actor_id"]
+    return None
+
+
+def request_token_scope() -> str | None:
+    """``"read-only"`` when the HTTP token in this request is read-only, else None."""
+    try:
+        context = request_ctx.get()
+    except LookupError:
+        return None
+    request = getattr(context, "request", None)
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, dict):
+        client = scope.get(_SCOPE_KEY)
+        if isinstance(client, dict) and client.get("token_scope") == "read-only":
+            return "read-only"
     return None
 
 
@@ -139,7 +196,7 @@ class BearerAuthApp:
                 [(b"www-authenticate", b'Bearer realm="metis-mcp"')],
             )
             return
-        scope[_SCOPE_KEY] = {"name": client[0], "actor_id": client[1]}
+        scope[_SCOPE_KEY] = {"name": client[0], "actor_id": client[1], "token_scope": client[2]}
         await self.app(scope, receive, send)
 
 
@@ -164,6 +221,7 @@ def build_app() -> BearerAuthApp:
         allowed_origins=[f"https://{h}" for h in hosts] + [f"http://{h}" for h in hosts],
     )
     mcp_server.actor_id_resolver = request_actor_id
+    mcp_server.token_scope_resolver = request_token_scope
     store = TokenStore(Path(os.environ.get("METIS_MCP_TOKENS_FILE", _DEFAULT_TOKENS_FILE)))
     return BearerAuthApp(server.streamable_http_app(), store)
 
@@ -174,9 +232,20 @@ def _token_command(argv: list[str]) -> int:
     add = sub.add_parser("add")
     add.add_argument("name")
     add.add_argument("--actor-id")
+    add.add_argument(
+        "--read-only",
+        action="store_true",
+        help="restrict this token to read-only tools",
+    )
     add.add_argument("--out", required=True, help="file to write the plaintext token to (mode 600)")
     revoke = sub.add_parser("revoke")
     revoke.add_argument("name")
+    scope_cmd = sub.add_parser(
+        "scope",
+        help="mark an existing token read-only or full, without rotating it",
+    )
+    scope_cmd.add_argument("name")
+    scope_cmd.add_argument("scope", choices=("read-only", "full"))
     sub.add_parser("list")
     parser.add_argument("--file", default=os.environ.get("METIS_MCP_TOKENS_FILE", _DEFAULT_TOKENS_FILE))
     args = parser.parse_args(argv)
@@ -185,12 +254,29 @@ def _token_command(argv: list[str]) -> int:
     tokens: dict[str, Any] = data.setdefault("tokens", {})
     if args.action == "list":
         for name, entry in sorted(tokens.items()):
-            print(f"{name}\tactor={entry.get('actor_id', name)}\tcreated={entry.get('created', '?')}")
+            if not isinstance(entry, dict):
+                continue
+            if "scope" not in entry or entry.get("scope") in (None, "full"):
+                label = "full"
+            else:
+                label = entry.get("scope")
+            actor = entry.get("actor_id", name)
+            created = entry.get("created", "?")
+            print(f"{name}\tactor={actor}\tcreated={created}\tscope={label}")
         return 0
     if args.action == "revoke":
         if tokens.pop(args.name, None) is None:
             print(f"no token named {args.name}", file=sys.stderr)
             return 1
+    elif args.action == "scope":
+        entry = tokens.get(args.name)
+        if not isinstance(entry, dict):
+            print(f"no token named {args.name}", file=sys.stderr)
+            return 1
+        if args.scope == "full":
+            entry.pop("scope", None)
+        else:
+            entry["scope"] = args.scope
     else:
         if args.name in tokens:
             print(f"token {args.name} exists; revoke it first", file=sys.stderr)
@@ -200,11 +286,14 @@ def _token_command(argv: list[str]) -> int:
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
         with os.fdopen(fd, "w") as handle:
             handle.write(token + "\n")
-        tokens[args.name] = {
+        record = {
             "sha256": _hash(token),
             "actor_id": args.actor_id or args.name,
             "created": datetime.now(UTC).isoformat(timespec="seconds"),
         }
+        if args.read_only:
+            record["scope"] = "read-only"
+        tokens[args.name] = record
     temporary = path.with_suffix(".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
     with os.fdopen(fd, "w") as handle:
