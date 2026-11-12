@@ -90,3 +90,27 @@ def test_person_context_lists_tasks_projects_and_waiting(session: Session) -> No
     assert [row["title"] for row in context["waiting_for_tasks"]] == ["Blocked review"]
     assert [row["title"] for row in context["projects"]] == ["COBOL rollout"]
     assert context["waiting_for_task_count"] == 1
+
+
+def test_lookup_person_by_email_uses_the_real_join(session: Session) -> None:
+    repository = CoreRepository(session)
+    service = CoreService(repository)
+    person = service.create_person(
+        "Jane Example",
+        RelationshipKind.PERSONAL,
+        Scope.PERSONAL,
+        email="Jane Example <Jane@Example.com>",
+    )
+    archived = service.create_person(
+        "Old Jane",
+        RelationshipKind.PERSONAL,
+        Scope.PERSONAL,
+        email="jane@example.com",
+    )
+    service.archive_person(archived["id"], reason="duplicate")  # type: ignore[arg-type]
+
+    found = service.lookup_person_by_email(" jane@example.com ")
+
+    assert found["person"]["id"] == person["id"]
+    assert found["normalized_email"] == "jane@example.com"
+    assert "notes" not in found["person"]
