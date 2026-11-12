@@ -333,7 +333,9 @@ def _triage(session):
 
 def approve_proposal(session, args):
     overrides = {
-        key: args.get(key) for key in ("action", "title", "area_id") if args.get(key) is not None
+        key: args.get(key)
+        for key in ("action", "title", "area_id", "engine", "takeaway")
+        if args.get(key) is not None
     }
     result = _triage(session).approve(UUID(args["proposal_id"]), overrides)
     return {"action": result["action"], "result_entity_id": result["result_entity_id"]}
@@ -456,8 +458,31 @@ def create_project(session, args):
         UUID(args["area_id"]) if args.get("area_id") else None,
         args.get("description") or None,
         Scope.PERSONAL,
+        engine=args.get("engine") or None,
     )
     return {"id": str(project["id"]), "title": project["title"]}
+
+
+def list_engine_migrations(session, _args):
+    from personal_assistant_api.life_engines import LifeEngineService
+
+    repository = KnowledgeRepository(session)
+    knowledge = KnowledgeService(repository, actor=ACTOR)
+    return LifeEngineService(repository, actor=ACTOR, knowledge=knowledge).list_proposals()
+
+
+def decide_engine_migration(session, args):
+    from personal_assistant_api.life_engines import LifeEngineService
+
+    repository = KnowledgeRepository(session)
+    knowledge = KnowledgeService(repository, actor=ACTOR)
+    row = LifeEngineService(repository, actor=ACTOR, knowledge=knowledge).decide(
+        UUID(args["migration_id"]),
+        engine=args.get("engine") or None,
+        area_id=args.get("area_id") or None,
+        accept=bool(args.get("accept", True)),
+    )
+    return {"id": str(row["id"]), "status": row["status"]}
 
 
 def add_dependency(session, args):
@@ -630,6 +655,8 @@ OPS = {
     "archive_area": archive_area,
     "approve_proposal": approve_proposal,
     "reject_proposal": reject_proposal,
+    "list_engine_migrations": list_engine_migrations,
+    "decide_engine_migration": decide_engine_migration,
     "add_memory": add_memory,
     "update_memory": update_memory,
     "set_memories_status": set_memories_status,

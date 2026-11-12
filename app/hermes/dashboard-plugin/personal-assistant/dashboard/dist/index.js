@@ -234,7 +234,7 @@
       className: inputCls, style: props.style, value: props.value || "",
       onChange: function (e) { props.onChange(e.target.value); },
     },
-      h("option", { value: "" }, props.emptyLabel || "No queue"),
+      h("option", { value: "" }, props.emptyLabel || "No engine"),
       props.queues.map(function (q) {
         return h("option", { key: q.id, value: q.id }, q.path + (q.scope === "WORK" ? " (work)" : ""));
       }));
@@ -423,6 +423,7 @@
     const [action, setAction] = React.useState(p.action);
     const [title, setTitle] = React.useState(proposed.title || "");
     const [area, setArea] = React.useState(proposed.area_id || "");
+    const [takeaway, setTakeaway] = React.useState("");
     const [busy, setBusy] = React.useState(false);
 
     function decide(approve) {
@@ -433,7 +434,8 @@
         const body = {};
         if (action !== p.action) body.action = action;
         if (title !== (proposed.title || "")) body.title = title;
-        if (action === "TASK" && area !== (proposed.area_id || "")) body.area_id = area;
+        if (action !== "DISCARD" && area !== (proposed.area_id || "")) body.area_id = area;
+        if ((action === "NOTE" || action === "REFERENCE") && takeaway.trim()) body.takeaway = takeaway.trim();
         req = post("/proposals/" + p.id + "/approve", body);
       } else {
         req = post("/proposals/" + p.id + "/reject", {});
@@ -463,8 +465,11 @@
       h("div", { className: "metis-fields" },
         h(Field, { label: "File as" }, h("select", { className: inputCls, value: action, onChange: function (e) { setAction(e.target.value); } },
           ["TASK", "NOTE", "REFERENCE", "DISCARD"].map(function (a) { return h("option", { key: a, value: a }, a.charAt(0) + a.slice(1).toLowerCase()); }))),
-        action === "TASK" ? h(Field, { label: "Queue" }, h(QueueSelect, { queues: props.queues, value: area, onChange: setArea })) : null),
+        action !== "DISCARD" ? h(Field, { label: "Engine" }, h(QueueSelect, { queues: props.queues, value: area, onChange: setArea })) : null),
       action !== "DISCARD" ? h(Field, { label: "Title" }, h("input", { className: inputCls, value: title, onChange: function (e) { setTitle(e.target.value); } })) : null,
+      (action === "NOTE" || action === "REFERENCE") ? h(Field, { label: "Takeaway (your words)" }, h("input", {
+        className: inputCls, value: takeaway, placeholder: "One sentence. Sending it marks the note vetted.",
+        onChange: function (e) { setTakeaway(e.target.value); } })) : null,
       h("div", { className: "flex gap-2" },
         h("button", { className: primaryCls, type: "button", disabled: busy, onClick: function () { decide(true); } }, "Approve"),
         h("button", { className: btnCls, type: "button", disabled: busy, onClick: function () { decide(false); } }, "Reject"),
@@ -472,8 +477,37 @@
           style: { marginLeft: "auto", color: "#ef4444" }, onClick: discard }, "🗑 Delete")));
   }
 
+  function EngineCard(props) {
+    const row = props.row;
+    const [engine, setEngine] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    function decide(accept) {
+      setBusy(true);
+      const body = { accept: accept };
+      if (accept) body.engine = engine;
+      post("/engine-migrations/" + row.id + "/decide", body)
+        .then(function () { props.onDone(accept ? "Engine set." : "Left unchanged."); })
+        .catch(function (x) { setBusy(false); props.onError(x.message); });
+    }
+    return h("div", { className: "rounded-md border p-3 space-y-2" + (busy ? " opacity-60" : "") },
+      h("div", { className: "text-sm font-medium" }, row.title || row.entity_id),
+      h("div", { className: "text-xs text-muted-foreground" },
+        (row.entity_type || "item") + " · was " + (row.old_area_name || "unassigned")),
+      row.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, row.hint) : null,
+      h(Field, { label: "Engine" }, h("select", { className: inputCls, value: engine,
+        onChange: function (e) { setEngine(e.target.value); } },
+        h("option", { value: "" }, "Choose an engine"),
+        (props.engines || []).map(function (item) {
+          return h("option", { key: item.slug, value: item.slug }, item.name);
+        }))),
+      h("div", { className: "flex gap-2" },
+        h("button", { className: primaryCls, type: "button", disabled: busy || !engine, onClick: function () { decide(true); } }, "Approve"),
+        h("button", { className: btnCls, type: "button", disabled: busy, onClick: function () { decide(false); } }, "Leave")));
+  }
+
   function Review(props) {
     const [proposals, setProposals] = React.useState(null);
+    const [engines, setEngines] = React.useState({ proposals: [], engines: [] });
     const [mems, setMems] = React.useState({ total: 0, memories: [] });
     const [queues, setQueues] = React.useState([]);
     const [msg, setMsg] = React.useState("");
@@ -482,6 +516,9 @@
 
     function load() {
       api("/proposals").then(function (d) { setProposals(d.proposals || []); }).catch(function (x) { say(x.message, true); });
+      api("/engine-migrations").then(function (d) {
+        setEngines({ proposals: d.proposals || [], engines: d.engines || [] });
+      }).catch(function () { setEngines({ proposals: [], engines: [] }); });
       api("/memories?status=SUGGESTED&limit=25").then(setMems).catch(function (x) { say(x.message, true); });
       api("/areas").then(function (d) { setQueues(queueIndex(d.areas || []).list); }).catch(function () {});
       props.onCounts && props.onCounts();
@@ -509,6 +546,20 @@
               return h(ProposalCard, { key: p.id, p: p, queues: queues, onDone: changed, onError: function (t) { say(t, true); } });
             })
           : h("p", { className: "text-xs text-muted-foreground" }, proposals ? "Nothing waiting for a decision." : "")),
+      h("div", { className: "rounded-lg border p-4 space-y-3" },
+        h("div", { className: "flex items-baseline gap-2" },
+          h("span", { className: "text-sm font-medium" }, "Engine migrations"),
+          h("span", { className: "text-xs text-muted-foreground" },
+            (engines.proposals ? engines.proposals.length : 0) + " waiting")),
+        engines.proposals && engines.proposals.length
+          ? engines.proposals.map(function (row) {
+              return h(EngineCard, {
+                key: row.id, row: row, engines: engines.engines, onDone: changed,
+                onError: function (t) { say(t, true); },
+              });
+            })
+          : h("p", { className: "text-xs text-muted-foreground" },
+              "No Area → Engine proposals. High-confidence moves run only when an operator applies them.")),
       h("div", { className: "rounded-lg border p-4 space-y-3" },
         h("div", { className: "flex items-center justify-between gap-2 flex-wrap" },
           h("div", { className: "flex items-baseline gap-2" },
@@ -869,7 +920,7 @@
                 className: "metis-badge due-" + dueInfo.type,
                 title: t.due_at ? "Due: " + String(t.due_at).slice(0, 10) : ""
               }, "📅 " + dueInfo.label) : null,
-              queueName ? h("span", { className: "metis-badge queue", title: "Queue" }, "▸ " + queueName) : null,
+              queueName ? h("span", { className: "metis-badge queue", title: "Engine" }, "▸ " + queueName) : null,
               projectName ? h("span", {
                 className: "metis-badge project",
                 title: "Project: " + projectName
@@ -934,7 +985,7 @@
         ),
 
         qi.list.length ? h("div", { className: "metis-views-bar" },
-          [["", "All queues"]].concat(qi.list.map(function (q) { return [q.id, q.path]; })).concat([["none", "No queue"]])
+          [["", "All engines"]].concat(qi.list.map(function (q) { return [q.id, q.path]; })).concat([["none", "No engine"]])
             .map(function (c) {
               return h("button", {
                 key: c[0] || "all", type: "button",
@@ -1026,7 +1077,7 @@
           h("option", { value: "" }, "No project"),
           projects.map(function (p) { return h("option", { key: p.id, value: p.id }, p.title); })
         )),
-        h(Field, { label: "Queue" }, h(QueueSelect, {
+        h(Field, { label: "Engine" }, h(QueueSelect, {
           queues: qi.list, value: form.area,
           onChange: function (v) { setForm(Object.assign({}, form, { area: v })); }
         })),
@@ -1829,17 +1880,17 @@
         name: queueForm.name, parent_area_id: queueForm.parent || null, description: queueForm.description,
         scope: !queueForm.parent && queueForm.work ? "WORK" : "PERSONAL",
       }).then(function () {
-        setQueueForm({ name: "", parent: "", description: "", work: false }); say("Queue created."); load();
+        setQueueForm({ name: "", parent: "", description: "", work: false }); say("Engine created."); load();
       }).catch(function (x) { say(x.message, true); });
     }
     function saveQueue() {
       api("/areas/" + editQueue.id, { method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: editQueue.name, description: editQueue.description }) })
-        .then(function () { setEditQueue(null); say("Queue saved."); load(); })
+        .then(function () { setEditQueue(null); say("Engine saved."); load(); })
         .catch(function (x) { say(x.message, true); });
     }
     function archiveQueue(id) {
-      api("/areas/" + id, { method: "DELETE" }).then(function () { say("Queue archived."); load(); })
+      api("/areas/" + id, { method: "DELETE" }).then(function () { say("Engine archived."); load(); })
         .catch(function (x) { say(x.message, true); });
     }
     const queues = queueIndex(areas).list;
@@ -1869,10 +1920,10 @@
     const taskOpts = tasks.map(function (t) { return h("option", { key: t.id, value: t.id }, t.title); });
     return h("div", { className: "grid md:grid-cols-2 gap-3" },
       h("div", { className: "rounded-lg border p-4 space-y-3 md:col-span-2" },
-        h("div", { className: "text-sm font-medium" }, "Queues"),
+        h("div", { className: "text-sm font-medium" }, "Engines"),
         h("p", { className: "text-xs text-muted-foreground" },
-          "Every task can sit in one queue. Sub-queues nest under a parent and take its scope; a task filed into a work queue becomes WORK. " +
-          "Triage reads each queue's description to decide where captures go."),
+          "Every task can sit in one Life Engine. Sub-engines nest under a parent and take its scope; a task filed into a work engine becomes WORK. " +
+          "Triage reads each engine's description to decide where captures go."),
         queues.length ? h("div", { className: "space-y-1" }, queues.map(function (q) {
           if (editQueue && editQueue.id === q.id) {
             return h("div", { key: q.id, className: "rounded-md border p-2 space-y-2" },
@@ -1894,9 +1945,9 @@
               h("button", { className: btnCls, type: "button",
                 onClick: function () { setEditQueue({ id: q.id, name: q.name, description: q.description || "" }); } }, "Edit"),
               h("button", { className: btnCls, type: "button", onClick: function () { archiveQueue(q.id); } }, "Archive")));
-        })) : h("p", { className: "text-xs text-muted-foreground" }, "No queues yet."),
+        })) : h("p", { className: "text-xs text-muted-foreground" }, "No engines yet."),
         h("form", { onSubmit: addQueue, className: "metis-fields", style: { alignItems: "end" } },
-          h(Field, { label: "New queue" }, h("input", { className: inputCls, value: queueForm.name, placeholder: "Name",
+          h(Field, { label: "New engine" }, h("input", { className: inputCls, value: queueForm.name, placeholder: "Name",
             onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { name: e.target.value })); } })),
           h(Field, { label: "Inside" }, h(QueueSelect, { queues: queues, value: queueForm.parent, emptyLabel: "Top level",
             onChange: function (v) { setQueueForm(Object.assign({}, queueForm, { parent: v })); } })),
@@ -1906,13 +1957,13 @@
             queueForm.parent ? null : h("label", { className: "flex items-center gap-1 text-sm" },
               h("input", { type: "checkbox", checked: queueForm.work,
                 onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { work: e.target.checked })); } }), "Work"),
-            h("button", { className: primaryCls, type: "submit" }, "Add queue")))),
+            h("button", { className: primaryCls, type: "submit" }, "Add engine")))),
       h("div", { className: "rounded-lg border p-4 space-y-2" },
         h("div", { className: "text-sm font-medium" }, "New project"),
         h("form", { onSubmit: addProject, className: "space-y-2" },
           h("input", { className: inputCls, value: proj.title, placeholder: "Project title",
             onChange: function (e) { setProj(Object.assign({}, proj, { title: e.target.value })); } }),
-          h(QueueSelect, { queues: queues, value: proj.area, emptyLabel: "No queue",
+          h(QueueSelect, { queues: queues, value: proj.area, emptyLabel: "No engine",
             onChange: function (v) { setProj(Object.assign({}, proj, { area: v })); } }),
           h("button", { className: primaryCls, type: "submit" }, "Add project")),
         h("div", { className: "text-xs text-muted-foreground" }, projects.length + " project(s)")),
@@ -2660,9 +2711,12 @@
     const [pending, setPending] = React.useState(0);
     const [mapCenter, setMapCenter] = React.useState(null);
     function loadCounts() {
-      api("/review").then(function (d) {
-        const c = d.counts || {};
-        setPending((c.proposals || 0) + (c.memories || 0));
+      Promise.all([
+        api("/review").catch(function () { return { counts: {} }; }),
+        api("/engine-migrations").catch(function () { return { proposals: [] }; }),
+      ]).then(function (pair) {
+        const c = pair[0].counts || {};
+        setPending((c.proposals || 0) + (c.memories || 0) + ((pair[1].proposals || []).length));
       }).catch(function () {});
     }
     React.useEffect(loadCounts, []);

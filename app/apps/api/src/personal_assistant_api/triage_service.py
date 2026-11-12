@@ -622,6 +622,19 @@ class TriageService(CoreService):
                     document_type="MEETING" if has_transcript and action == "NOTE" else action,
                 )
                 result_id = UUID(str(document["id"]))
+            filing: dict[str, object] = {}
+            takeaway = overrides.get("takeaway")
+            if isinstance(takeaway, str) and takeaway.strip():
+                filing["takeaway"] = takeaway.strip()
+                filing["vetted"] = True
+            if overrides.get("engine"):
+                filing["engine"] = str(overrides["engine"])
+            if overrides.get("area_id"):
+                filing["area_id"] = overrides["area_id"]
+            if filing and result_id is not None:
+                self.knowledge.update_document(
+                    result_id, filing, "Owner takeaway and engine at filing"
+                )
             self.process_inbox(inbox_item_id, f"Filed as {action.lower()} via triage")
         else:
             self.process_inbox(inbox_item_id, "Discarded via triage")

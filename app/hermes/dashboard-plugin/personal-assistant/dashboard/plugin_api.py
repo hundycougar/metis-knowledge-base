@@ -987,11 +987,32 @@ def proposals() -> dict[str, object]:
 
 @router.post("/proposals/{proposal_id}/approve")
 def approve_proposal(proposal_id: str, body: dict | None = None) -> dict[str, object]:
-    args = {k: v for k, v in (body or {}).items() if k in {"action", "title", "area_id"}}
+    args = {
+        k: v
+        for k, v in (body or {}).items()
+        if k in {"action", "title", "area_id", "engine", "takeaway"}
+    }
     if args.get("area_id"):
         _require_uuid(args["area_id"], "area_id")
     return _run_op(
         "approve_proposal", {**args, "proposal_id": _require_uuid(proposal_id, "proposal_id")}
+    )
+
+
+@router.get("/engine-migrations")
+def engine_migrations() -> dict[str, object]:
+    """Area → Life Engine proposals. Reads go through the service, not dashboard SQL."""
+    return _run_op("list_engine_migrations", {})
+
+
+@router.post("/engine-migrations/{migration_id}/decide")
+def decide_engine_migration(migration_id: str, body: dict | None = None) -> dict[str, object]:
+    payload = dict(body or {})
+    if payload.get("area_id"):
+        _require_uuid(payload["area_id"], "area_id")
+    return _run_op(
+        "decide_engine_migration",
+        {**payload, "migration_id": _require_uuid(migration_id, "migration_id")},
     )
 
 

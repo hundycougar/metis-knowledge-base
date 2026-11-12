@@ -85,6 +85,8 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.knowledge.context",
         "assistant.knowledge.link_task",
         "assistant.project.create",
+        "assistant.project.list",
+        "assistant.project.update",
         "assistant.note.index",
     }
     server = build_server()
@@ -107,7 +109,7 @@ class StubMcpToolService:
         self.knowledge_tagged: tuple[str, list[str]] | None = None
         self.search_call: tuple[str, int] | None = None
         self.project_call: str | None = None
-        self.knowledge_search_call: tuple[str, str, int] | None = None
+        self.knowledge_search_call: tuple[object, ...] | None = None
         self.knowledge_get_call: str | None = None
         self.capture_call: tuple[str, str] | None = None
         self.create_task_call: tuple[str, str | None, str | None, str | None, str] | None = None
@@ -152,8 +154,16 @@ class StubMcpToolService:
         self.project_call = project_id
         return {"project": {"id": project_id, "title": "Harness"}, "total_tasks": 1}
 
-    def search_knowledge(self, query: str, mode: str, limit: int) -> dict[str, object]:
-        self.knowledge_search_call = (query, mode, limit)
+    def search_knowledge(
+        self,
+        query: str,
+        mode: str,
+        limit: int,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
+        self.knowledge_search_call = (query, mode, limit, tag, engine, vetted)
         return {
             "query": query,
             "mode": mode,
@@ -280,8 +290,15 @@ class StubMcpToolService:
             "people_unresolved": [],
         }
 
-    def list_knowledge(self, document_type: str | None, limit: int) -> dict[str, object]:
-        self.list_knowledge_call = (document_type, limit)
+    def list_knowledge(
+        self,
+        document_type: str | None,
+        limit: int,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
+        self.list_knowledge_call = (document_type, limit, tag, engine, vetted)
         return {"results": [{"id": "doc-id", "title": "Runbook", "document_type": "SKILL"}]}
 
     def retrieve_knowledge(
@@ -308,10 +325,25 @@ class StubMcpToolService:
         }
 
     def create_project(
-        self, title: str, area_id: str | None, description: str | None, scope: str
+        self,
+        title: str,
+        area_id: str | None,
+        description: str | None,
+        scope: str,
+        engine: str | None = None,
     ) -> dict[str, object]:
-        self.create_project_call = (title, area_id, description, scope)
+        self.create_project_call = (title, area_id, description, scope, engine)
         return {"id": "project-id", "title": title, "scope": scope}
+
+    def list_projects(self, limit: int) -> dict[str, object]:
+        self.list_projects_call = limit
+        return {"results": [{"id": "project-id", "title": "Harness"}]}
+
+    def update_project(
+        self, project_id: str, changes: dict[str, object], reason: str
+    ) -> dict[str, object]:
+        self.update_project_call = (project_id, changes, reason)
+        return {"id": project_id, **changes}
 
     def complete_task(self, task_id: str) -> dict[str, object]:
         self.complete_task_call = task_id
@@ -469,7 +501,7 @@ def test_mcp_tools_forward_only_structured_requests_to_the_application_service()
     assert document_result == {"id": "document-id", "content_markdown": "# Source"}
     assert service.search_call == ("review", 3)
     assert service.project_call == "project-id"
-    assert service.knowledge_search_call == ("citation", "hybrid", 2)
+    assert service.knowledge_search_call == ("citation", "hybrid", 2, None, None, None)
     assert service.knowledge_get_call == "document-id"
 
 
@@ -502,13 +534,13 @@ class StubCoreService:
 
 
 class StubKnowledgeService:
-    def search_lexical(self, query: str, limit: int) -> dict[str, object]:
+    def search_lexical(self, query: str, limit: int, **_extra: object) -> dict[str, object]:
         return {"mode": "lexical", "results": [{"citation": {"document_id": UUID(int=2)}}]}
 
-    def search_semantic(self, query: str, limit: int) -> dict[str, object]:
+    def search_semantic(self, query: str, limit: int, **_extra: object) -> dict[str, object]:
         return {"mode": "semantic", "results": []}
 
-    def search_hybrid(self, query: str, limit: int) -> dict[str, object]:
+    def search_hybrid(self, query: str, limit: int, **_extra: object) -> dict[str, object]:
         return {"mode": "hybrid", "results": []}
 
     def get_document(self, document_id: UUID) -> dict[str, object]:
@@ -952,13 +984,13 @@ def test_mcp_knowledge_surface_tools_forward_validated_requests() -> None:
         asyncio.run(server.call_tool("assistant.knowledge.list", {"document_type": "skill"}))
     )
     assert indexed["results"][0]["document_type"] == "SKILL"
-    assert service.list_knowledge_call == ("SKILL", 50)
+    assert service.list_knowledge_call == ("SKILL", 50, None, None, None)
 
     notes = _structured_result(
         asyncio.run(server.call_tool("assistant.note.index", {"limit": 200}))
     )
     assert "results" in notes
-    assert service.list_knowledge_call == (None, 200)
+    assert service.list_knowledge_call == (None, 200, None, None, None)
 
     retrieved = _structured_result(
         asyncio.run(
@@ -1008,7 +1040,7 @@ def test_mcp_project_create_and_priority_alias_forward_to_the_service() -> None:
         )
     )
     assert project["title"] == "Website refresh"
-    assert service.create_project_call == ("Website refresh", None, None, "WORK")
+    assert service.create_project_call == ("Website refresh", None, None, "WORK", None)
 
     created = _structured_result(
         asyncio.run(

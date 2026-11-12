@@ -49,6 +49,10 @@ class Knowledge:
         self.created.append({"id": document_id, "title": title, "document_type": document_type})
         return {"id": document_id}
 
+    def update_document(self, document_id, changes, reason=None):
+        self.updated = (document_id, changes, reason)
+        return {"id": document_id, **changes}
+
 
 class Model:
     def __init__(self, reply: dict[str, object] | Exception) -> None:
@@ -281,3 +285,20 @@ def test_other_travel_email_still_goes_to_the_model() -> None:
     service.propose(item_id)
 
     assert model.prompts
+
+
+def test_approving_a_note_with_a_takeaway_marks_it_vetted() -> None:
+    service, _repository, knowledge, _, item_id = _setup(
+        {"action": "NOTE", "title": "A thought", "confidence": 0.8}
+    )
+    proposal = service.propose(item_id)
+
+    result = service.approve(
+        proposal["id"], {"takeaway": "Say it in my words.", "engine": "mind"}
+    )
+
+    assert knowledge.updated[0] == result["result_entity_id"]
+    assert knowledge.updated[1]["takeaway"] == "Say it in my words."
+    assert knowledge.updated[1]["vetted"] is True
+    assert knowledge.updated[1]["engine"] == "mind"
+    assert knowledge.created[0]["document_type"] == "NOTE"

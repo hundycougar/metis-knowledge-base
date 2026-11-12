@@ -112,6 +112,8 @@ _TOOL_NAMES = {
     "assistant.knowledge.context",
     "assistant.knowledge.link_task",
     "assistant.project.create",
+    "assistant.project.list",
+    "assistant.project.update",
     "assistant.note.index",
 }
 _MAX_RESULT_LIMIT = 100
@@ -122,6 +124,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
     {
         "assistant.task.search",
         "assistant.project.status",
+        "assistant.project.list",
         "assistant.knowledge.search",
         "assistant.knowledge.get",
         "assistant.context.today",
@@ -185,7 +188,14 @@ class McpToolService(Protocol):
 
     def quick_add(self, text: str, scope: str, project_id: str | None) -> dict[str, object]: ...
 
-    def list_knowledge(self, document_type: str | None, limit: int) -> dict[str, object]: ...
+    def list_knowledge(
+        self,
+        document_type: str | None,
+        limit: int,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]: ...
 
     def retrieve_knowledge(
         self, query: str, mode: str, limit: int, graph_depth: int
@@ -196,12 +206,31 @@ class McpToolService(Protocol):
     ) -> dict[str, object]: ...
 
     def create_project(
-        self, title: str, area_id: str | None, description: str | None, scope: str
+        self,
+        title: str,
+        area_id: str | None,
+        description: str | None,
+        scope: str,
+        engine: str | None = None,
+    ) -> dict[str, object]: ...
+
+    def list_projects(self, limit: int) -> dict[str, object]: ...
+
+    def update_project(
+        self, project_id: str, changes: dict[str, object], reason: str
     ) -> dict[str, object]: ...
 
     def get_project_status(self, project_id: str) -> dict[str, object]: ...
 
-    def search_knowledge(self, query: str, mode: str, limit: int) -> dict[str, object]: ...
+    def search_knowledge(
+        self,
+        query: str,
+        mode: str,
+        limit: int,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]: ...
 
     def knowledge_context(self, query: str, budget_tokens: int) -> dict[str, object]: ...
 
@@ -621,7 +650,15 @@ class ApplicationMcpToolService:
             ),
         )
 
-    def search_knowledge(self, query: str, mode: str, limit: int) -> dict[str, object]:
+    def search_knowledge(
+        self,
+        query: str,
+        mode: str,
+        limit: int,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
         normalized_mode = mode.lower()
         search_methods = {
             "lexical": self.knowledge_service.search_lexical,
@@ -632,6 +669,11 @@ class ApplicationMcpToolService:
             search = search_methods[normalized_mode]
         except KeyError as error:
             raise ValidationError("mode must be one of: lexical, semantic, hybrid") from error
+        if tag or engine or vetted is not None:
+            filters = self.knowledge_service.document_filters(
+                tag=tag, engine=engine, vetted=vetted
+            )
+            return cast(dict[str, object], _json_safe(search(query, limit, filters=filters)))
         return cast(dict[str, object], _json_safe(search(query, limit)))
 
     def get_knowledge(self, document_id: str) -> dict[str, object]:
@@ -700,6 +742,7 @@ class ApplicationMcpToolService:
             start_after=cast(datetime | None, supplied.get("start_after")),
             recurrence_rule=cast(str | None, supplied.get("recurrence_rule")),
             energy_required=cast(str | None, supplied.get("energy_required")),
+            engine=cast(str | None, supplied.get("engine")),
         )
         applied = (
             self.core_service.set_entity_tags(cast(UUID, task["id"]), tag_names)
@@ -844,11 +887,20 @@ class ApplicationMcpToolService:
         payload = {**result, "recurrence_rule": task.get("recurrence_rule")}
         return cast(dict[str, object], _json_safe(payload))
 
-    def list_knowledge(self, document_type: str | None, limit: int) -> dict[str, object]:
-        if document_type is None:
-            payload = self.knowledge_service.list_documents(0, limit)
-        else:
-            payload = self.knowledge_service.list_documents(0, limit, document_type=document_type)
+    def list_knowledge(
+        self,
+        document_type: str | None,
+        limit: int,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
+        extra: dict[str, object] = {}
+        if tag or engine or vetted is not None:
+            extra = {"tag": tag, "engine": engine, "vetted": vetted}
+        payload = self.knowledge_service.list_documents(
+            0, limit, document_type=document_type, **extra
+        )
         return cast(dict[str, object], _json_safe(payload))
 
     def retrieve_knowledge(
@@ -919,7 +971,12 @@ class ApplicationMcpToolService:
         )
 
     def create_project(
-        self, title: str, area_id: str | None, description: str | None, scope: str
+        self,
+        title: str,
+        area_id: str | None,
+        description: str | None,
+        scope: str,
+        engine: str | None = None,
     ) -> dict[str, object]:
         return cast(
             dict[str, object],
@@ -929,6 +986,22 @@ class ApplicationMcpToolService:
                     _parse_optional_identifier(area_id, "area_id"),
                     description,
                     _parse_scope(scope),
+                    engine=engine,
+                )
+            ),
+        )
+
+    def list_projects(self, limit: int) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self.core_service.list_projects(limit)))
+
+    def update_project(
+        self, project_id: str, changes: dict[str, object], reason: str
+    ) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self.core_service.update_project(
+                    _parse_identifier(project_id, "project_id"), changes, reason or None
                 )
             ),
         )
@@ -1178,14 +1251,28 @@ def build_server(
         return call_service(lambda service: service.get_project_status(project_id))
 
     @tool(name="assistant.knowledge.search")
-    def search_knowledge(query: str, mode: str = "hybrid", limit: int = 20) -> dict[str, object]:
+    def search_knowledge(
+        query: str,
+        mode: str = "hybrid",
+        limit: int = 20,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
         """Search canonical knowledge and return bounded results with citations.
 
         mode defaults to hybrid (keyword + vector, model-reranked); lexical and semantic
         remain available. For a ready-to-use cited bundle prefer assistant.knowledge.context.
+        tag matches a tag (including a mirrored engine slug). engine is a Life Engine slug
+        and filters the document's engine. vetted limits to documents James has accepted
+        (true) or not (false); omit it to search everything.
         """
         _validate_limit(limit)
-        return call_service(lambda service: service.search_knowledge(query, mode, limit))
+        return call_service(
+            lambda service: service.search_knowledge(
+                query, mode, limit, tag=tag, engine=engine, vetted=vetted
+            )
+        )
 
     @tool(name="assistant.knowledge.get")
     def get_knowledge(document_id: str) -> dict[str, object]:
@@ -1243,8 +1330,12 @@ def build_server(
         start_after: datetime | None = None,
         recurrence_rule: str | None = None,
         energy_required: str | None = None,
+        engine: str | None = None,
     ) -> dict[str, object]:
         """Create one canonical task with optional schedule, priority, tags, and people.
+
+        area_id is the Life Engine (or any still-active area) id. engine is the slug
+        (career, mind, ...) and resolves to that id. Leave both empty to file it later.
 
         importance and urgency are independent 0-100 inputs to the ranking engine; 50 is
         neutral. They are deliberately not a single priority number. As a shorthand you may
@@ -1275,6 +1366,7 @@ def build_server(
             "start_after": start_after,
             "recurrence_rule": recurrence_rule,
             "energy_required": energy_required,
+            "engine": engine,
         }
         return call_service(
             lambda service: service.create_task(
@@ -1351,15 +1443,21 @@ def build_server(
         due_date: str | None = None,
         tags: list[str] | None = None,
         area_id: str | None = None,
+        engine: str | None = None,
+        takeaway: str | None = None,
     ) -> dict[str, object]:
         """File a capture as proposed, only after James approves; optional fields override.
 
         action may change the filing (TASK, NOTE, REFERENCE, DISCARD). due_date is YYYY-MM-DD.
-        area_id files a TASK into a queue (see assistant.queue.list).
+        area_id files into an Engine (see assistant.queue.list). engine is the slug
+        (career, mind, ...) and resolves to that id. For a NOTE or REFERENCE, takeaway
+        is James's one-sentence line in his own words; sending it marks the document vetted.
         The capture is marked processed, never deleted.
         """
         if title is not None:
             _validate_text(title, "title", maximum_length=500)
+        if takeaway is not None:
+            _validate_text(takeaway, "takeaway", maximum_length=500)
         if project_id is not None:
             _parse_identifier(project_id, "project_id")
         if area_id is not None:
@@ -1371,6 +1469,8 @@ def build_server(
             "due_date": due_date,
             "tags": tags,
             "area_id": area_id,
+            "engine": engine,
+            "takeaway": takeaway,
         }
         return call_service(lambda service: service.approve_inbox_proposal(proposal_id, overrides))
 
@@ -1856,9 +1956,10 @@ def build_server(
 
     @tool(name="assistant.queue.list")
     def queue_list() -> dict[str, object]:
-        """James's task queues (Work, Personal, Media to consume, ...) with sub-queues as paths
-        like "Media › AI". File a task into one by passing its id as area_id to
-        assistant.task.create or assistant.task.update; a task in a WORK queue becomes WORK."""
+        """James's Life Engines (and any area not yet migrated), with nested paths.
+
+        File a task into one by passing its id as area_id, or its slug as engine, to
+        assistant.task.create. A task filed into a WORK-scoped engine becomes WORK."""
         return call_service(lambda service: service.queue_list())
 
     @tool(name="assistant.email.search")
@@ -1948,20 +2049,35 @@ def build_server(
         reason: str = "",
         title: str | None = None,
         content_markdown: str | None = None,
+        takeaway: str | None = None,
+        vetted: bool | None = None,
+        area_id: str | None = None,
+        engine: str | None = None,
     ) -> dict[str, object]:
-        """Edit one canonical document's title or Markdown with an explicit audit reason.
+        """Edit one canonical document's title, Markdown, takeaway, or engine.
 
         Changing the body re-derives chunks and discards that document's stale embeddings,
-        so it must be re-indexed before it is semantically searchable again.
+        so it must be re-indexed before it is semantically searchable again. takeaway is
+        James's own sentence; vetted is true only after he accepts one. engine is a Life
+        Engine slug. Source markdown is kept.
         """
         _validate_text(reason, "reason", maximum_length=2_000)
         if content_markdown is not None:
             _validate_text(content_markdown, "content_markdown", maximum_length=500_000)
         if title is not None:
             _validate_text(title, "title", maximum_length=500)
+        if takeaway is not None and takeaway.strip():
+            _validate_text(takeaway, "takeaway", maximum_length=500)
         changes = {
             field: value
-            for field, value in {"title": title, "content_markdown": content_markdown}.items()
+            for field, value in {
+                "title": title,
+                "content_markdown": content_markdown,
+                "takeaway": takeaway,
+                "vetted": vetted,
+                "area_id": area_id,
+                "engine": engine,
+            }.items()
             if value is not None
         }
         if not changes:
@@ -2207,18 +2323,29 @@ def build_server(
         return call_service(lambda service: service.quick_add(text, scope.value, project_id))
 
     @tool(name="assistant.knowledge.list")
-    def list_knowledge(document_type: str | None = None, limit: int = 50) -> dict[str, object]:
+    def list_knowledge(
+        document_type: str | None = None,
+        limit: int = 50,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
         """List the knowledge index (identity, tags, type, updated_at — never bodies).
 
         Newest first. Filter by document_type (NOTE, SKILL, REFERENCE, MEETING, ...) to
-        browse a class of knowledge, e.g. all stored procedures. Fetch bodies one at a
-        time via assistant.knowledge.get or search for passages.
+        browse a class of knowledge, e.g. all stored procedures. tag, engine (a Life
+        Engine slug), and vetted narrow the index the same way as search. Fetch bodies
+        one at a time via assistant.knowledge.get or search for passages.
         """
         if document_type is not None:
             _validate_text(document_type, "document_type", maximum_length=50)
             document_type = document_type.strip().upper()
         _validate_limit(limit)
-        return call_service(lambda service: service.list_knowledge(document_type, limit))
+        return call_service(
+            lambda service: service.list_knowledge(
+                document_type, limit, tag=tag, engine=engine, vetted=vetted
+            )
+        )
 
     @tool(name="assistant.knowledge.retrieve")
     def retrieve_knowledge(
@@ -2280,13 +2407,69 @@ def build_server(
         area_id: str | None = None,
         description: str | None = None,
         scope: Scope = Scope.PERSONAL,
+        engine: str | None = None,
     ) -> dict[str, object]:
-        """Create one canonical project (optionally under an area) to group tasks."""
+        """Create one canonical project under a Life Engine.
+
+        area_id is the engine id. engine is the slug (career, mind, ...) and resolves
+        to that id. Outcome, criteria, and dates are set with assistant.project.update.
+        """
         _validate_text(title, "title", maximum_length=500)
         if description is not None and len(description) > 20_000:
             raise ValidationError("description must not exceed 20000 characters")
         return call_service(
-            lambda service: service.create_project(title, area_id, description, scope.value)
+            lambda service: service.create_project(
+                title, area_id, description, scope.value, engine
+            )
+        )
+
+    @tool(name="assistant.project.list")
+    def list_projects(limit: int = 50) -> dict[str, object]:
+        """List active projects, including engine, outcome, criteria, start, and target."""
+        if isinstance(limit, bool) or not 1 <= limit <= 200:
+            raise ValidationError("limit must be an integer between 1 and 200")
+        return call_service(lambda service: service.list_projects(limit))
+
+    @tool(name="assistant.project.update")
+    def update_project(
+        project_id: str,
+        reason: str = "",
+        title: str | None = None,
+        description: str | None = None,
+        desired_outcome: str | None = None,
+        success_criteria: str | None = None,
+        start_date: str | None = None,
+        target_date: str | None = None,
+        area_id: str | None = None,
+        engine: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, object]:
+        """Set a project's engine, outcome, success criteria, or dates.
+
+        Dates are YYYY-MM-DD. An empty string clears a date, outcome, or criteria.
+        engine is a Life Engine slug. area_id remains accepted and must agree with engine
+        when both are sent.
+        """
+        _validate_text(reason, "reason", maximum_length=2_000)
+        changes = {
+            field: value
+            for field, value in {
+                "title": title,
+                "description": description,
+                "desired_outcome": desired_outcome,
+                "success_criteria": success_criteria,
+                "start_date": start_date,
+                "target_date": target_date,
+                "area_id": area_id,
+                "engine": engine,
+                "status": status,
+            }.items()
+            if value is not None
+        }
+        if not changes:
+            raise ValidationError("At least one project change is required")
+        return call_service(
+            lambda service: service.update_project(project_id, changes, reason)
         )
 
     @tool(name="assistant.note.index")
