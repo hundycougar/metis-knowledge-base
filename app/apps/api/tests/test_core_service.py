@@ -232,6 +232,13 @@ class RecordingRepository(CoreRepository):
                 "person_id": person_id,
             }
 
+    def list_active_people(self) -> list[dict[str, object]]:
+        return [
+            deepcopy(row)
+            for identifier, row in self.rows["people"].items()
+            if self.rows["entities"].get(identifier, {}).get("archived_at") is None
+        ]
+
     def update(self, table: Table, identifier: UUID, values: dict[str, object]) -> None:
         self.rows[table.name][identifier].update(deepcopy(values))
 

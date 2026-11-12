@@ -25,6 +25,7 @@ from personal_assistant_api.auth import (
 from personal_assistant_api.auth_repository import AuthUser
 from personal_assistant_api.core import (
     AuditActor,
+    ConflictError,
     CoreRepository,
     CoreService,
     NotFoundError,
@@ -333,6 +334,11 @@ def _mem_import_path(source_path: str) -> Path:
 def _translate_error(error: Exception) -> HTTPException:
     if isinstance(error, NotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error))
+    if isinstance(error, ConflictError):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(error), "matches": error.matches},
+        )
     if isinstance(error, ValidationError):
         return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
     if isinstance(error, IntegrityError):
@@ -728,6 +734,18 @@ def search_people(
     try:
         return {"query": q.strip(), "results": service.search_people(q, limit)}
     except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/people/by-email", tags=["people"])
+def lookup_person_by_email(
+    email: str = Query(min_length=1, max_length=320),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Resolve one active person by email. 404 when none match, 409 when several do."""
+    try:
+        return service.lookup_person_by_email(email)
+    except (NotFoundError, ValidationError, ConflictError, IntegrityError) as error:
         raise _translate_error(error) from error
 
 

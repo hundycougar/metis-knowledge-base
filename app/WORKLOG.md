@@ -6,6 +6,29 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-12 — Cursor Grok — person lookup by email
+
+- Why: focus-lens needs a read-only way to turn a Gmail sender address into a Metis
+  person, then call the existing `assistant.person.get`. Production has duplicate
+  emails, so the lookup must report ambiguity instead of picking a winner. HTTP MCP
+  tokens had no scope, so a focus-lens token would have been able to call write tools.
+- Now: `CoreService.lookup_person_by_email` backs MCP `assistant.person.lookup_by_email`
+  (in `READ_ONLY_TOOL_NAMES`) and `GET /api/v1/people/by-email`. Match is case-insensitive
+  and trims whitespace, and a display-name form counts as its bare address on both sides.
+  A stored comma/semicolon list matches any one address; the query must contain exactly
+  one. Archived people (`entities.archived_at`) are excluded. None → 404, several → 409
+  with the matching ids and names, bad input → 422. No migration. `person.search` is
+  unchanged. An MCP HTTP token may set `scope` to `read-only` (mint with
+  `token add --read-only`, or `token scope <name> read-only`); tokens with no scope
+  stay unrestricted. Not deployed.
+- Evidence: `uv run pytest` for the lookup, people, and MCP suites (all passed). Full
+  API suite has the same four failures as `main` (ai quality, nudges, two recurring-task
+  date assertions). `ruff check .` already fails on `main` in `mcp_http.py` /
+  `mcp_server.py` (line length and one import order).
+- Loose ends: production duplicate emails will 409 until someone archives or edits one.
+  Plus-tags are not collapsed. The 320-character cap can reject a long display name
+  plus address. `ui/` was left alone.
+
 ## 2026-11-09 — Cursor Grok — About Me
 
 - Why: James approved the About Me design the same day ("lets do it"), including the recommended
