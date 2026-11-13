@@ -768,7 +768,7 @@ class CoreService:
 
         ``slug`` is set only for a Life Engine. The seven slugs are the stable ids.
         """
-        name = name.strip()
+        name = " ".join(name.split())
         if not name:
             raise ValidationError("An area needs a name")
         normalized_slug = None
@@ -777,6 +777,13 @@ class CoreService:
             if normalized_slug not in ENGINE_SLUGS:
                 allowed = ", ".join(item for item, _label in LIFE_ENGINES)
                 raise ValidationError(f"engine slug must be one of: {allowed}")
+            expected = ENGINE_NAMES[normalized_slug]
+            if name.casefold() != expected.casefold():
+                raise ValidationError(f"Life Engine {normalized_slug} is named {expected}")
+            if parent_area_id is not None:
+                raise ValidationError("A Life Engine is not nested under another area")
+            if scope is not Scope.PERSONAL:
+                raise ValidationError("A Life Engine is PERSONAL")
             if any(
                 row.get("slug") == normalized_slug
                 for row in self.repository.list(areas, 0, 10_000)

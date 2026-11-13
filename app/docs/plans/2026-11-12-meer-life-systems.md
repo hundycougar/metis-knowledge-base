@@ -1,7 +1,7 @@
 # Meer life systems for Metis
 
 **Date:** 2026-11-12
-**Status:** Slice A foundation is in the repo (migration `0038`, engines, filters, project fields, takeaway/vetted) and the web UI now builds from that same tree. Not deployed. The operator applies live row moves with `life_engines apply` only after James approves that step. No merge or deploy of the UI pull request without James's explicit approval.
+**Status:** Slice A is in the repo and merged (migration `0038`, engines, filters, project fields, takeaway/vetted; PRs #4 and #5). The web UI builds from that same tree. Slice B (Planning tab and Life Engine audit, migration `0039`) is in the repo and not deployed. The operator applies live row moves with `life_engines apply` only after James approves that step. Do not merge or deploy Slice B without James's explicit approval. Do not insert scores, a seasonal focus, or planning seeds as part of deploy.
 **Owner:** Metis (improvements). Noodle keeps cron, catch-up, and deploys.
 **Source:** Ben Meer, *How to Be Good at Life* — Thought Bank, seven Life Engines, DRIVE, System Sunday, and the supporting rituals below.
 
@@ -391,9 +391,19 @@ Tests first, then a design-plan update in `WORKLOG.md` at session end, then Jame
 
 Slice A can land as more than one PR (filters and project fields are independently useful; the Areas→engines migration should be its own reversible PR). Do not start H until Big 3 exist and James approves the slice (write path is Google first; Exchange stays read-only until the Mac helper can create events).
 
+## Slice B readings (2026-11-13)
+
+These are conservative readings of Slice B, not new owner decisions. The decisions log above is unchanged.
+
+- **Planning seeds are their own table.** An inbox row with `capture_type = planning` would still be `UNPROCESSED`, so nightly triage and the inbox list would pick it up. `planning_seeds` keeps the dump out of that queue. Promoting a seed creates a project with DRIVE fields empty. Promoting to a routine checklist waits for the checklist primitive in Slice F.
+- **Scores are append-only and never invented.** The audit starts blank. The lowest *latest* score is shown so a weak engine is visible (Meer: multiplying by zero). Metis does not store that label and does not choose the engine.
+- **10/10 text** is `areas.description`. A seasonal focus is one row per quarter in `life_engine_focus`. Changing it is audited. It does not change `knowledge.context` ranking; that boost belongs with Sunday insight pull (Slice C).
+- **Note-mix** counts documents by `entities.updated_at` and knowledge items by `created_at`, under the source document's *current* engine. Items have no `area_id` of their own. A document still on a legacy area counts as unassigned.
+- **Add engine** creates one of the seven slugged rows (canonical name, PERSONAL, not nested). A separate legacy-area form still creates a slugless area and says it is not a Life Engine.
+
 ## Open questions
 
-None. The design is complete and awaits approval to commit the plan and begin Slice A (Foundation).
+None. Slice A is merged. Slice B is implemented in the repo and waiting on James's review. The decisions log is unchanged.
 
 ## Conventions for implementation
 

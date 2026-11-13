@@ -47,7 +47,7 @@ Life Engines replace Areas. The `areas` table is reused. After the operator appl
 | Money | `money` |
 | Environment | `environment` |
 
-`areas.name` is the label. `areas.slug` is the stable id and the mirrored knowledge tag. `areas.description` stays free for a later 10/10 definition. The structured `area_id` wins if a mirrored tag drifts. `GET /api/v1/engines` and `assistant.queue.list` return only rows with a non-blank slug. `GET /api/v1/areas` still lists every active area, including legacy rows waiting on a proposal.
+`areas.name` is the label. `areas.slug` is the stable id and the mirrored knowledge tag. `areas.description` is the owner's 10/10 definition for that engine (Slice B). The structured `area_id` wins if a mirrored tag drifts. `GET /api/v1/engines` and `assistant.queue.list` return only rows with a non-blank slug. `GET /api/v1/areas` still lists every active area, including legacy rows waiting on a proposal. `POST /api/v1/areas` with `engine` set to one of the seven slugs creates that Life Engine (canonical name, PERSONAL, not nested). Omitting `engine` still creates a legacy area with no slug.
 
 Old Area rows are archived, not deleted, and only after their links have moved. The ledger is `area_migrations` (`PROPOSED`, `ACCEPTED`, `AUTO`, plus `REJECTED` and `REVERSED` so a proposal can be declined and a run can be undone without deleting the audit trail). High-confidence links (Work and Professional → Career, Learning → Mind) and the four live projects (AI Engineering Sprint → Mind; Arkansas – ARIES, CCA, and WA HBE → Career) move only when an operator runs:
 
@@ -57,6 +57,14 @@ python -m personal_assistant_api.life_engines reverse --run-id <id>
 ```
 
 Alembic `0038_life_engines` adds the columns and the ledger. It does not move live rows. Do not run `apply` as part of deploy.
+
+Slice B adds three tables in `0039_planning_audit` and does not insert rows:
+
+- `planning_seeds` — a title, optional note, required engine, and status `OPEN` / `PROMOTED` / `DISCARDED`. Promoting an open seed creates a project whose outcome, criteria, and dates stay empty. These are not inbox items.
+- `life_engine_scores` — append-only history: engine, `scored_on`, score 1–10, and optional ripple/surplus notes. Nothing writes a score unless James enters it.
+- `life_engine_focus` — one seasonal focus engine per quarter (`2026-Q4`), with notes. A later choice for the same quarter replaces that row and keeps the audit trail.
+
+The week (Sunday start, owner timezone) and the calendar quarter show a note-mix: documents whose `updated_at` falls in the window, and knowledge items whose `created_at` falls in the window, counted under the source document's current engine. A document with no engine, or still on a legacy area, counts as unassigned. The mix does not move anything.
 
 Ambiguous areas (AI & tech, Fun, Media to consume, Personal) stay put until James accepts an engine in the Review tab. Unassigned items are not proposed by this step.
 

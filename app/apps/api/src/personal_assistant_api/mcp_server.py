@@ -38,6 +38,7 @@ from personal_assistant_api.llm import chat_model_from_environment
 from personal_assistant_api.llm_log import database_recorder
 from personal_assistant_api.memory_service import MemoryService
 from personal_assistant_api.person_dossier import PersonDossierService
+from personal_assistant_api.planning_board import PlanningBoardService
 from personal_assistant_api.planning_service import PlanningRepository, PlanningService
 from personal_assistant_api.priority import PlanningContext, priority_presets
 from personal_assistant_api.relationship_service import RelationshipRepository, RelationshipService
@@ -114,6 +115,16 @@ _TOOL_NAMES = {
     "assistant.project.create",
     "assistant.project.list",
     "assistant.project.update",
+    "assistant.engine.scores",
+    "assistant.engine.score",
+    "assistant.engine.focus",
+    "assistant.engine.focus_set",
+    "assistant.engine.define",
+    "assistant.planning.list",
+    "assistant.planning.add",
+    "assistant.planning.update",
+    "assistant.planning.promote",
+    "assistant.planning.discard",
     "assistant.note.index",
 }
 _MAX_RESULT_LIMIT = 100
@@ -151,6 +162,9 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.memory.on_this_day",
         "assistant.about.list",
         "assistant.queue.list",
+        "assistant.engine.scores",
+        "assistant.engine.focus",
+        "assistant.planning.list",
         "assistant.knowledge.items",
         "assistant.person.dossier",
     }
@@ -355,6 +369,26 @@ class McpToolService(Protocol):
     def recommend_priorities(
         self, now: datetime, available_minutes: int, energy_level: str, limit: int
     ) -> dict[str, object]: ...
+
+    def engine_scores(self, engine: str | None) -> dict[str, object]: ...
+
+    def engine_score(self, values: dict[str, object]) -> dict[str, object]: ...
+
+    def engine_focus(self) -> dict[str, object]: ...
+
+    def engine_focus_set(self, values: dict[str, object]) -> dict[str, object]: ...
+
+    def engine_define(self, engine: str, description: str | None) -> dict[str, object]: ...
+
+    def planning_list(self) -> dict[str, object]: ...
+
+    def planning_add(self, title: str, note: str | None, engine: str) -> dict[str, object]: ...
+
+    def planning_update(self, seed_id: str, changes: dict[str, object]) -> dict[str, object]: ...
+
+    def planning_promote(self, seed_id: str, kind: str) -> dict[str, object]: ...
+
+    def planning_discard(self, seed_id: str) -> dict[str, object]: ...
 
 
 class ApplicationMcpToolService:
@@ -584,6 +618,68 @@ class ApplicationMcpToolService:
         return cast(
             dict[str, object],
             _json_safe({"queues": self.core_service.list_engines(0, 200)}),
+        )
+
+    def _planning(self) -> PlanningBoardService:
+        return PlanningBoardService(
+            self.core_service.repository, actor=self.core_service.actor
+        )
+
+    def engine_scores(self, engine: str | None) -> dict[str, object]:
+        board = self._planning()
+        return cast(
+            dict[str, object],
+            _json_safe(
+                {
+                    "scores": board.list_scores(engine=engine),
+                    "lowest": board.board()["lowest"],
+                }
+            ),
+        )
+
+    def engine_score(self, values: dict[str, object]) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._planning().record_score(**values)))  # type: ignore[arg-type]
+
+    def engine_focus(self) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._planning().get_focus()))
+
+    def engine_focus_set(self, values: dict[str, object]) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._planning().set_focus(**values)))  # type: ignore[arg-type]
+
+    def engine_define(self, engine: str, description: str | None) -> dict[str, object]:
+        return cast(
+            dict[str, object], _json_safe(self._planning().set_definition(engine, description))
+        )
+
+    def planning_list(self) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._planning().board()))
+
+    def planning_add(self, title: str, note: str | None, engine: str) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._planning().add_seed(title, note, engine=engine)),
+        )
+
+    def planning_update(self, seed_id: str, changes: dict[str, object]) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._planning().update_seed(_parse_identifier(seed_id, "seed_id"), changes)
+            ),
+        )
+
+    def planning_promote(self, seed_id: str, kind: str) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._planning().promote_seed(_parse_identifier(seed_id, "seed_id"), kind=kind)
+            ),
+        )
+
+    def planning_discard(self, seed_id: str) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._planning().discard_seed(_parse_identifier(seed_id, "seed_id"))),
         )
 
     def person_dossier(self, person: str) -> dict[str, object]:
@@ -2475,6 +2571,141 @@ def build_server(
         return call_service(
             lambda service: service.update_project(project_id, changes, reason)
         )
+
+    @tool(name="assistant.engine.scores")
+    def engine_scores(engine: str | None = None) -> dict[str, object]:
+        """List Life Engine scores James has recorded, newest first, and the lowest latest score.
+
+        Read-only. A blank history means he has not scored yet. Do not estimate or invent
+        a score. engine, when set, is one Life Engine slug and limits the history.
+        """
+        if engine is not None:
+            _validate_text(engine, "engine", maximum_length=40)
+        return call_service(lambda service: service.engine_scores(engine))
+
+    @tool(name="assistant.engine.score")
+    def engine_score(
+        engine: str,
+        score: int,
+        notes: str | None = None,
+        scored_on: str | None = None,
+    ) -> dict[str, object]:
+        """Record one Life Engine score James just stated. Do not invent the number or the note.
+
+        score is an integer from 1 to 10. notes are his ripple or surplus words, only if he
+        gave them. scored_on is YYYY-MM-DD and defaults to today in his timezone. engine is
+        the Life Engine slug.
+        """
+        _validate_text(engine, "engine", maximum_length=40)
+        if notes is not None:
+            _validate_text(notes, "notes", maximum_length=4_000)
+        if scored_on is not None:
+            _validate_text(scored_on, "scored_on", maximum_length=10)
+        if isinstance(score, bool) or not isinstance(score, int):
+            raise ValidationError("score must be an integer between 1 and 10")
+        values = {"engine": engine, "score": score, "notes": notes, "scored_on": scored_on}
+        return call_service(lambda service: service.engine_score(values))
+
+    @tool(name="assistant.engine.focus")
+    def engine_focus() -> dict[str, object]:
+        """Read the seasonal focus James named for each quarter, including the current one.
+
+        Read-only. An empty current focus means he has not chosen one. Do not pick an engine
+        for him. Focus does not hide the other engines.
+        """
+        return call_service(lambda service: service.engine_focus())
+
+    @tool(name="assistant.engine.focus_set")
+    def engine_focus_set(
+        engine: str, quarter: str | None = None, notes: str | None = None
+    ) -> dict[str, object]:
+        """Set the one seasonal focus engine for a quarter to the engine James named.
+
+        quarter looks like 2026-Q4 and defaults to the current quarter. notes are his words.
+        Do not choose an engine he did not name. One row per quarter; a later call replaces it.
+        """
+        _validate_text(engine, "engine", maximum_length=40)
+        if quarter is not None:
+            _validate_text(quarter, "quarter", maximum_length=8)
+        if notes is not None:
+            _validate_text(notes, "notes", maximum_length=4_000)
+        values = {"engine": engine, "quarter": quarter, "notes": notes}
+        return call_service(lambda service: service.engine_focus_set(values))
+
+    @tool(name="assistant.engine.define")
+    def engine_define(engine: str, description: str) -> dict[str, object]:
+        """Save the 10/10 definition James wrote for one Life Engine (areas.description).
+
+        description is his text. An empty string clears it. Do not draft a definition from
+        his other notes.
+        """
+        _validate_text(engine, "engine", maximum_length=40)
+        if description:
+            _validate_text(description, "description", maximum_length=20_000)
+        return call_service(lambda service: service.engine_define(engine, description))
+
+    @tool(name="assistant.planning.list")
+    def planning_list() -> dict[str, object]:
+        """Read the Planning tab: seeds still in James's head, the audit, focus, and projects.
+
+        Read-only. Scores are only ones he entered. Seeds are not inbox items. Do not file,
+        score, or promote anything from this read.
+        """
+        return call_service(lambda service: service.planning_list())
+
+    @tool(name="assistant.planning.add")
+    def planning_add(title: str, engine: str, note: str | None = None) -> dict[str, object]:
+        """Save one project or system James said is still in his head, on a Life Engine.
+
+        This does not create a project. He promotes it later. engine is required. Do not
+        invent a title, a note, or an engine.
+        """
+        _validate_text(title, "title", maximum_length=500)
+        _validate_text(engine, "engine", maximum_length=40)
+        if note is not None:
+            _validate_text(note, "note", maximum_length=20_000)
+        return call_service(lambda service: service.planning_add(title, note, engine))
+
+    @tool(name="assistant.planning.update")
+    def planning_update(
+        seed_id: str,
+        title: str | None = None,
+        note: str | None = None,
+        engine: str | None = None,
+    ) -> dict[str, object]:
+        """Edit an open planning seed with words James gave. Only an OPEN seed can change."""
+        _parse_identifier(seed_id, "seed_id")
+        changes = {
+            field: value
+            for field, value in {"title": title, "note": note, "engine": engine}.items()
+            if value is not None
+        }
+        if not changes:
+            raise ValidationError("At least one planning seed change is required")
+        if "title" in changes:
+            _validate_text(str(changes["title"]), "title", maximum_length=500)
+        if "engine" in changes:
+            _validate_text(str(changes["engine"]), "engine", maximum_length=40)
+        if "note" in changes:
+            _validate_text(str(changes["note"]), "note", maximum_length=20_000)
+        return call_service(lambda service: service.planning_update(seed_id, changes))
+
+    @tool(name="assistant.planning.promote")
+    def planning_promote(seed_id: str, kind: str = "project") -> dict[str, object]:
+        """Promote an open planning seed into a project after James confirms.
+
+        DRIVE outcome, criteria, and dates stay empty until he fills them. kind must be
+        project. A routine checklist is a later slice; do not invent checklist rows.
+        """
+        _parse_identifier(seed_id, "seed_id")
+        _validate_text(kind, "kind", maximum_length=20)
+        return call_service(lambda service: service.planning_promote(seed_id, kind))
+
+    @tool(name="assistant.planning.discard")
+    def planning_discard(seed_id: str) -> dict[str, object]:
+        """Discard an open planning seed James does not want to keep. The row stays for audit."""
+        _parse_identifier(seed_id, "seed_id")
+        return call_service(lambda service: service.planning_discard(seed_id))
 
     @tool(name="assistant.note.index")
     def note_index(document_type: str | None = None, limit: int = 100) -> dict[str, object]:

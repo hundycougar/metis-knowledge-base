@@ -49,6 +49,7 @@ from personal_assistant_api.life_engines import LifeEngineService
 from personal_assistant_api.llm import chat_model_from_environment
 from personal_assistant_api.llm_log import database_recorder
 from personal_assistant_api.mem_export import MemExportReader
+from personal_assistant_api.planning_board import PlanningBoardService
 from personal_assistant_api.planning_service import PlanningRepository, PlanningService
 from personal_assistant_api.priority import PlanningContext, PriorityValidationError
 from personal_assistant_api.retrieval_service import RetrievalService
@@ -66,6 +67,44 @@ class CreateAreaRequest(BaseModel):
     name: str = Field(min_length=1, max_length=500)
     description: str | None = None
     scope: Scope = Scope.PERSONAL
+    engine: str | None = Field(default=None, max_length=40)
+
+
+class PlanningSeedRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    note: str | None = Field(default=None, max_length=20_000)
+    engine: str | None = Field(default=None, max_length=40)
+    area_id: UUID | None = None
+
+
+class UpdatePlanningSeedRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    note: str | None = Field(default=None, max_length=20_000)
+    engine: str | None = Field(default=None, max_length=40)
+    area_id: UUID | None = None
+
+
+class PromotePlanningSeedRequest(BaseModel):
+    kind: str = "project"
+
+
+class EngineScoreRequest(BaseModel):
+    engine: str | None = Field(default=None, max_length=40)
+    area_id: UUID | None = None
+    score: int
+    notes: str | None = Field(default=None, max_length=4_000)
+    scored_on: date | None = None
+
+
+class EngineFocusRequest(BaseModel):
+    engine: str | None = Field(default=None, max_length=40)
+    area_id: UUID | None = None
+    quarter: str | None = Field(default=None, max_length=8)
+    notes: str | None = Field(default=None, max_length=4_000)
+
+
+class EngineDefinitionRequest(BaseModel):
+    description: str | None = Field(default=None, max_length=20_000)
 
 
 class LoginRequest(BaseModel):
@@ -507,11 +546,119 @@ def decide_engine_migration(
         raise _translate_error(error) from error
 
 
+def _planning(service: CoreService) -> PlanningBoardService:
+    return PlanningBoardService(service.repository, actor=service.actor)
+
+
+@router.get("/planning", tags=["planning"])
+def get_planning_board(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    """Planning tab: seeds, engine audit, seasonal focus, note-mix, and projects."""
+    return _planning(service).board()
+
+
+@router.post("/planning/seeds", status_code=status.HTTP_201_CREATED, tags=["planning"])
+def create_planning_seed(
+    request: PlanningSeedRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _planning(service).add_seed(
+            request.title, request.note, engine=request.engine, area_id=request.area_id
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/planning/seeds/{seed_id}", tags=["planning"])
+def update_planning_seed(
+    seed_id: UUID,
+    request: UpdatePlanningSeedRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        changes = request.model_dump(exclude_unset=True)
+        return _planning(service).update_seed(seed_id, changes)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/planning/seeds/{seed_id}/promote", tags=["planning"])
+def promote_planning_seed(
+    seed_id: UUID,
+    request: PromotePlanningSeedRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _planning(service).promote_seed(seed_id, kind=request.kind)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/planning/seeds/{seed_id}/discard", tags=["planning"])
+def discard_planning_seed(
+    seed_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _planning(service).discard_seed(seed_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/planning/scores", status_code=status.HTTP_201_CREATED, tags=["planning"])
+def record_engine_score(
+    request: EngineScoreRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _planning(service).record_score(
+            engine=request.engine,
+            area_id=request.area_id,
+            score=request.score,
+            notes=request.notes,
+            scored_on=request.scored_on,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.put("/planning/focus", tags=["planning"])
+def set_engine_focus(
+    request: EngineFocusRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _planning(service).set_focus(
+            engine=request.engine,
+            area_id=request.area_id,
+            quarter=request.quarter,
+            notes=request.notes,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.put("/planning/engines/{engine}/definition", tags=["planning"])
+def set_engine_definition(
+    engine: str,
+    request: EngineDefinitionRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _planning(service).set_definition(engine, request.description)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
 @router.post("/areas", status_code=status.HTTP_201_CREATED, tags=["areas"])
 def create_area(
     request: CreateAreaRequest, service: CoreService = Depends(get_core_service)
 ) -> dict[str, object]:
-    return service.create_area(request.name, request.description, request.scope)
+    try:
+        engine = (request.engine or "").strip() or None
+        if engine:
+            return service.create_area(
+                request.name, request.description, request.scope, slug=engine
+            )
+        return service.create_area(request.name, request.description, request.scope)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
 
 
 @router.get("/projects", tags=["projects"])

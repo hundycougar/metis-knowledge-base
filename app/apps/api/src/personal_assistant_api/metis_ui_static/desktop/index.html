@@ -701,6 +701,7 @@ const ICONS={
  notes:'<path d="M6 2.5h9l4 4V21.5H6z"/><path d="M15 2.5v4h4M9 11h7M9 14.5h7M9 18h4"/>',
  grooming:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.4 7.8L20 18.5M8.4 16.2L20 5.5"/>',
  activity:'<path d="M2.5 12h4l2.5-6 4 12 2.5-6h6"/>',
+ planning:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
  jobs:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
  item:'<path d="M6 2.5h9l4 4V21.5H6z"/><path d="M15 2.5v4h4"/>',
  min:'<path d="M6 9.5l6 6 6-6"/>',max:'<path d="M6 15l6-6 6 6"/>',restore:'<path d="M9 4v5H4M15 20v-5h5"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',
@@ -709,7 +710,7 @@ const ICONS={
  reset:'<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/>',tile:'<rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/>',
  retro:'<path d="M3 6h18M3 10h18M3 14h18M3 18h18"/>',
 };
-const TILE={terminal:['#454b61','#1d202c'],mindmap:['#a184ff','#5f45e6'],today:['#ff9470','#ee4f72'],inbox:['#5cc0ff','#3a6ff0'],tasks:['#4fdba2','#11a07a'],notes:['#ffd774','#f09a35'],grooming:['#ff8ccc','#d4428c'],jobs:['#a3aec4','#5b6680'],activity:['#7ee081','#1f9d55']};
+const TILE={terminal:['#454b61','#1d202c'],mindmap:['#a184ff','#5f45e6'],today:['#ff9470','#ee4f72'],inbox:['#5cc0ff','#3a6ff0'],tasks:['#4fdba2','#11a07a'],notes:['#ffd774','#f09a35'],grooming:['#ff8ccc','#d4428c'],jobs:['#a3aec4','#5b6680'],activity:['#7ee081','#1f9d55'],planning:['#9ecbff','#3d6fd8']};
 function shade(hex,f){const n=parseInt(hex.slice(1),16);const c=[n>>16,(n>>8)&255,n&255].map(v=>Math.round(v*f));return'#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');}
 function tile(kind,cls='',color){const g=TILE[kind]||[color||'#8a90a6',shade(color||'#8a90a6',.62)];return `<span class="tile ${cls}" style="--g1:${g[0]};--g2:${g[1]}">${icon(TILE[kind]?kind:'item',cls?2.1:1.8)}</span>`;}
 const icon=(n,sw=1.7)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||ICONS.item}</svg>`;
@@ -728,9 +729,10 @@ const APPS={
  grooming:{title:'Grooming',w:560,h:560,build:(b,w,a)=>buildGrooming(b,w,a)},
  jobs:{title:'Jobs',w:680,h:460,build:(b,w,a)=>buildJobs(b,w,a)},
  activity:{title:'Activity',w:640,h:600,build:(b,w,a)=>buildActivity(b,w,a)},
+ planning:{title:'Planning',w:640,h:640,build:(b,w,a)=>buildPlanning(b,w,a)},
  item:{title:'Item',w:540,h:540,build:(b,w,a)=>buildItem(b,w,a)},
 };
-const DESK_APPS=['terminal','mindmap','today','inbox','tasks','notes','grooming','activity','jobs'];
+const DESK_APPS=['terminal','mindmap','today','inbox','tasks','notes','grooming','planning','activity','jobs'];
 const WM={wins:new Map(),z:10,active:null};
 const wmEl=$('#wm');
 const bus=new EventTarget();
@@ -948,7 +950,7 @@ const launcher=$('#launcher'),startBtn=$('#startBtn');
 let theme='hub',retroOn=false;
 const THEMES=[{id:'hub',name:'Hub',a:'#3dd6b5',b:'#a989ff'},{id:'graphite',name:'Graphite',a:'#4c8dff',b:'#7d8597'},{id:'ember',name:'Ember',a:'#ff9b5e',b:'#ff6f91'}];
 const THEME_ALIAS={green:'hub',cyan:'graphite',amber:'ember'};
-const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',tasks:'Tasks',notes:'Notes',grooming:'Grooming',activity:'Activity',jobs:'Jobs'};
+const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',tasks:'Tasks',notes:'Notes',grooming:'Grooming',activity:'Activity',planning:'Planning',jobs:'Jobs'};
 function renderLauncher(){
   const c=COUNTS||{};
   launcher.innerHTML=`<div class="lhead"><div class="av">M</div><div><b>Metis</b> <span class="beta">beta</span><div>${COUNTS?`${c.documents??'?'} notes · ${c.open_tasks??'?'} open tasks · ${c.tags??TAGLIST.length} tags`:'loading…'}</div></div>
@@ -1893,6 +1895,57 @@ function actReport(r){
     ${uk.length?`<br>unrecognised exercise type codes (saved as “other”): ${esc(uk.map(k=>k+' ×'+r.unknown_exercise_types[k]).join(', '))}`:''}
     ${un.length?`<details><summary>${un.length} file${un.length===1?'':'s'} not used (not tracked yet)</summary><span class="faint">${esc(un.map(u=>u.type).join(', '))}</span></details>`:''}</div>`;
 }
+function buildPlanning(body){
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
+  let D=null;
+  const engOpts=sel=>`<option value="">Choose</option>`+(D.engines||[]).filter(e=>e.present).map(e=>`<option value="${esc(e.slug)}"${e.slug===sel?' selected':''}>${esc(e.name)}</option>`).join('');
+  const draw=()=>{
+    const seeds=D.seeds||[],engines=D.engines||[],mix=D.note_mix||{};
+    const week=(mix.week&&mix.week.engines)||{},quarter=(mix.quarter&&mix.quarter.engines)||{};
+    const low=D.lowest,projects=D.projects_by_engine||{};
+    root.innerHTML=`<h2 style="margin:0 0 6px">Planning</h2>
+      <p class="faint">Stuck in my head, then the Life Engine audit. Scores are only ones you enter.</p>
+      <h3 class="sec">Stuck in my head</h3>
+      ${seeds.length?seeds.map(s=>`<div class="row" data-id="${esc(s.id)}"><span class="tt"><b>${esc(s.title)}</b> <span class="muted">${esc(s.engine||'')}</span>${s.note?`<div class="faint">${esc(s.note)}</div>`:''}</span><button class="btn pri" data-act="promote">Promote to project</button><button class="btn" data-act="discard">Discard</button></div>`).join(''):'<div class="faint">Nothing parked here.</div>'}
+      <form class="qlog" data-form="seed"><input class="in" name="title" placeholder="A project or system" aria-label="Title" required><input class="in" name="note" placeholder="Note" aria-label="Note"><select class="in" name="engine" aria-label="Engine" required>${engOpts('')}</select><button class="btn pri">Add</button></form>
+      <h3 class="sec">Life Engine audit</h3>
+      <div class="faint">${low?`Lowest recorded score is ${low.score} (${esc((low.engines||[]).join(', '))}). That is the engine to inspect.`:'No scores yet. The first quarterly audit starts from a blank history.'}</div>
+      ${engines.map(e=>{const w=week[e.slug]||{},q=quarter[e.slug]||{};
+        return `<form class="qlog" data-form="engine" data-slug="${esc(e.slug)}"><b>${esc(e.name)}</b> <span class="faint">week ${w.documents||0} notes · ${w.items||0} items · quarter ${q.documents||0} notes · ${q.items||0} items${e.latest_score?` · latest ${e.latest_score.score}`:' · no score yet'}</span>${e.present?`<input class="in" name="definition" value="${esc(e.description||'')}" placeholder="10/10" aria-label="10/10 definition"><input class="in" name="score" type="number" min="1" max="10" placeholder="1-10" aria-label="Score" style="width:70px"><input class="in" name="notes" placeholder="Ripple / surplus" aria-label="Ripple or surplus"><button class="btn pri">Save</button>`:'<span class="faint">Not created yet.</span>'}</form>`;}).join('')}
+      <h3 class="sec">Seasonal focus</h3>
+      <form class="qlog" data-form="focus"><select class="in" name="engine" aria-label="Seasonal focus">${engOpts((D.focus&&D.focus.engine)||'')}</select><input class="in" name="notes" value="${esc((D.focus&&D.focus.notes)||'')}" placeholder="Notes" aria-label="Focus notes"><button class="btn pri">Save focus</button></form>
+      <h3 class="sec">DRIVE projects by engine</h3>
+      ${Object.keys(projects).length?Object.keys(projects).map(slug=>`<div><div class="faint">${esc(slug)}</div>${projects[slug].map(p=>`<div class="row"><span class="tt">${esc(p.title)} <span class="muted">${esc(p.status||'')}${p.desired_outcome?'':' · outcome empty'}</span></span></div>`).join('')}</div>`).join(''):'<div class="faint">No current projects.</div>'}`;
+  };
+  const load=async()=>{try{D=await get('/planning');draw();}catch(e){root.innerHTML=errHTML(e,true);}};
+  root.addEventListener('submit',async e=>{
+    const form=e.target.closest('form');if(!form)return;e.preventDefault();
+    const kind=form.dataset.form;
+    try{
+      if(kind==='seed'){await post('/planning/seeds',{title:form.title.value,note:form.note.value,engine:form.engine.value});toast('Saved in your head.');}
+      else if(kind==='focus'){await send('PUT','/planning/focus',{engine:form.engine.value,notes:form.notes.value});toast('Seasonal focus saved.');}
+      else if(kind==='engine'){
+        await send('PUT','/planning/engines/'+encodeURIComponent(form.dataset.slug)+'/definition',{description:form.definition.value});
+        if(form.score.value)await post('/planning/scores',{engine:form.dataset.slug,score:Number(form.score.value),notes:form.notes.value});
+        toast('Saved.');
+      }
+      await load();
+    }catch(err){toast(err.message,'err');}
+  });
+  root.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;
+    const row=b.closest('[data-id]');if(!row)return;
+    const id=row.dataset.id;
+    try{
+      if(b.dataset.act==='promote'){await post('/planning/seeds/'+id+'/promote',{kind:'project'});toast('Promoted to a project.');}
+      else if(b.dataset.act==='discard'){await post('/planning/seeds/'+id+'/discard',{});toast('Discarded.');}
+      await load();
+    }catch(err){toast(err.message,'err');}
+  });
+  load();
+}
+
+
 function buildActivity(body){
   const root=h(`<div class="scroll pad act">${loadingHTML}</div>`);body.appendChild(root);
   let D=null,editing=null,report=null,busy=false,dDay=todayISO(),dRec=null;
