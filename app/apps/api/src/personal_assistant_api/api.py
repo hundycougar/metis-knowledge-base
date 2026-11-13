@@ -53,6 +53,7 @@ from personal_assistant_api.planning_board import PlanningBoardService
 from personal_assistant_api.planning_service import PlanningRepository, PlanningService
 from personal_assistant_api.priority import PlanningContext, PriorityValidationError
 from personal_assistant_api.retrieval_service import RetrievalService
+from personal_assistant_api.sunday_review import SundayReviewService
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_authenticated_session)])
 
@@ -105,6 +106,55 @@ class EngineFocusRequest(BaseModel):
 
 class EngineDefinitionRequest(BaseModel):
     description: str | None = Field(default=None, max_length=20_000)
+
+
+class BigThreeItem(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    project_id: UUID | None = None
+
+
+class MondayPrepBody(BaseModel):
+    first_thing: str | None = Field(default=None, max_length=500)
+    logistics: list[str] = Field(default_factory=list, max_length=8)
+
+
+class SundayPlanRequest(BaseModel):
+    big_three: list[BigThreeItem] | None = None
+    went_well: str | None = Field(default=None, max_length=8_000)
+    friction: str | None = Field(default=None, max_length=8_000)
+    lessons: str | None = Field(default=None, max_length=8_000)
+    monday_prep: MondayPrepBody | None = None
+
+
+class SundayTriageProposeRequest(BaseModel):
+    entity_id: UUID
+    entity_kind: str = Field(min_length=1, max_length=20)
+    takeaway: str | None = Field(default=None, max_length=500)
+    engine: str | None = Field(default=None, max_length=40)
+    tags: list[str] = Field(default_factory=list, max_length=25)
+    project_id: UUID | None = None
+    evidence: str = Field(min_length=1, max_length=4_000)
+    model: str = Field(min_length=1, max_length=200)
+    confidence: float = Field(ge=0, le=1)
+
+
+class SundayTriageDecideRequest(BaseModel):
+    accept: bool = True
+    takeaway: str | None = Field(default=None, max_length=500)
+    engine: str | None = Field(default=None, max_length=40)
+    tags: list[str] | None = Field(default=None, max_length=25)
+    project_id: UUID | None = None
+    vetted: bool | None = None
+
+
+class SundayOwnerTriageRequest(BaseModel):
+    entity_id: UUID
+    entity_kind: str = Field(min_length=1, max_length=20)
+    takeaway: str | None = Field(default=None, max_length=500)
+    engine: str | None = Field(default=None, max_length=40)
+    tags: list[str] | None = Field(default=None, max_length=25)
+    project_id: UUID | None = None
+    vetted: bool | None = None
 
 
 class LoginRequest(BaseModel):
@@ -550,6 +600,10 @@ def _planning(service: CoreService) -> PlanningBoardService:
     return PlanningBoardService(service.repository, actor=service.actor)
 
 
+def _sunday(service: CoreService) -> SundayReviewService:
+    return SundayReviewService(service.repository, actor=service.actor)
+
+
 @router.get("/planning", tags=["planning"])
 def get_planning_board(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
     """Planning tab: seeds, engine audit, seasonal focus, note-mix, and projects."""
@@ -632,6 +686,91 @@ def set_engine_focus(
         )
     except (NotFoundError, ValidationError) as error:
         raise _translate_error(error) from error
+
+
+@router.get("/sunday", tags=["sunday"])
+def get_sunday_review(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    """System Sunday packet. Reads do not file notes or write a calendar."""
+    return _sunday(service).brief()
+
+
+@router.put("/sunday/plan", tags=["sunday"])
+def set_sunday_plan(
+    request: SundayPlanRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _sunday(service).set_plan(request.model_dump(exclude_unset=True))
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/sunday/triage", status_code=status.HTTP_201_CREATED, tags=["sunday"])
+def propose_sunday_triage(
+    request: SundayTriageProposeRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    """Store an AI draft. The note or task stays unchanged until it is accepted."""
+    try:
+        return _sunday(service).propose_triage(
+            request.entity_id,
+            request.entity_kind,
+            takeaway=request.takeaway,
+            engine=request.engine,
+            tags=request.tags,
+            project_id=request.project_id,
+            evidence=request.evidence,
+            model=request.model,
+            confidence=request.confidence,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/sunday/triage/{proposal_id}/decide", tags=["sunday"])
+def decide_sunday_triage(
+    proposal_id: UUID,
+    request: SundayTriageDecideRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        edits = request.model_dump(exclude_unset=True)
+        edits.pop("accept", None)
+        return _sunday(service).decide_triage(proposal_id, accept=request.accept, edits=edits)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/sunday/owner", tags=["sunday"])
+def apply_sunday_owner_triage(
+    request: SundayOwnerTriageRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    """Apply triage James typed. This is not a model draft."""
+    try:
+        return _sunday(service).apply_owner(
+            request.entity_id,
+            request.entity_kind,
+            takeaway=request.takeaway,
+            engine=request.engine,
+            tags=request.tags,
+            project_id=request.project_id,
+            vetted=request.vetted,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/sunday/friction", tags=["sunday"])
+def file_sunday_friction(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    """Copy this week's friction into the inbox. It is not vetted and not a project field."""
+    try:
+        return _sunday(service).file_friction()
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/calendar/propose", tags=["sunday"])
+def propose_calendar_blocks(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    """Suggested blocks for the coming week. This route does not write an event."""
+    return _sunday(service).time_blocks()
 
 
 @router.put("/planning/engines/{engine}/definition", tags=["planning"])

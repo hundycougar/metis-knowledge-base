@@ -702,6 +702,7 @@ const ICONS={
  grooming:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.4 7.8L20 18.5M8.4 16.2L20 5.5"/>',
  activity:'<path d="M2.5 12h4l2.5-6 4 12 2.5-6h6"/>',
  planning:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+ sunday:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5v3M16 3.5v3M4 9.5h16"/>',
  jobs:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
  item:'<path d="M6 2.5h9l4 4V21.5H6z"/><path d="M15 2.5v4h4"/>',
  min:'<path d="M6 9.5l6 6 6-6"/>',max:'<path d="M6 15l6-6 6 6"/>',restore:'<path d="M9 4v5H4M15 20v-5h5"/>',close:'<path d="M6 6l12 12M18 6L6 18"/>',
@@ -710,7 +711,7 @@ const ICONS={
  reset:'<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/>',tile:'<rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/>',
  retro:'<path d="M3 6h18M3 10h18M3 14h18M3 18h18"/>',
 };
-const TILE={terminal:['#454b61','#1d202c'],mindmap:['#a184ff','#5f45e6'],today:['#ff9470','#ee4f72'],inbox:['#5cc0ff','#3a6ff0'],tasks:['#4fdba2','#11a07a'],notes:['#ffd774','#f09a35'],grooming:['#ff8ccc','#d4428c'],jobs:['#a3aec4','#5b6680'],activity:['#7ee081','#1f9d55'],planning:['#9ecbff','#3d6fd8']};
+const TILE={terminal:['#454b61','#1d202c'],mindmap:['#a184ff','#5f45e6'],today:['#ff9470','#ee4f72'],inbox:['#5cc0ff','#3a6ff0'],tasks:['#4fdba2','#11a07a'],notes:['#ffd774','#f09a35'],grooming:['#ff8ccc','#d4428c'],jobs:['#a3aec4','#5b6680'],activity:['#7ee081','#1f9d55'],planning:['#9ecbff','#3d6fd8'],sunday:['#f0c36a','#c47b2b']};
 function shade(hex,f){const n=parseInt(hex.slice(1),16);const c=[n>>16,(n>>8)&255,n&255].map(v=>Math.round(v*f));return'#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');}
 function tile(kind,cls='',color){const g=TILE[kind]||[color||'#8a90a6',shade(color||'#8a90a6',.62)];return `<span class="tile ${cls}" style="--g1:${g[0]};--g2:${g[1]}">${icon(TILE[kind]?kind:'item',cls?2.1:1.8)}</span>`;}
 const icon=(n,sw=1.7)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||ICONS.item}</svg>`;
@@ -730,9 +731,10 @@ const APPS={
  jobs:{title:'Jobs',w:680,h:460,build:(b,w,a)=>buildJobs(b,w,a)},
  activity:{title:'Activity',w:640,h:600,build:(b,w,a)=>buildActivity(b,w,a)},
  planning:{title:'Planning',w:640,h:640,build:(b,w,a)=>buildPlanning(b,w,a)},
+ sunday:{title:'Sunday',w:640,h:700,build:(b,w,a)=>buildSunday(b,w,a)},
  item:{title:'Item',w:540,h:540,build:(b,w,a)=>buildItem(b,w,a)},
 };
-const DESK_APPS=['terminal','mindmap','today','inbox','tasks','notes','grooming','planning','activity','jobs'];
+const DESK_APPS=['terminal','mindmap','today','inbox','tasks','notes','grooming','planning','sunday','activity','jobs'];
 const WM={wins:new Map(),z:10,active:null};
 const wmEl=$('#wm');
 const bus=new EventTarget();
@@ -950,7 +952,7 @@ const launcher=$('#launcher'),startBtn=$('#startBtn');
 let theme='hub',retroOn=false;
 const THEMES=[{id:'hub',name:'Hub',a:'#3dd6b5',b:'#a989ff'},{id:'graphite',name:'Graphite',a:'#4c8dff',b:'#7d8597'},{id:'ember',name:'Ember',a:'#ff9b5e',b:'#ff6f91'}];
 const THEME_ALIAS={green:'hub',cyan:'graphite',amber:'ember'};
-const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',tasks:'Tasks',notes:'Notes',grooming:'Grooming',activity:'Activity',planning:'Planning',jobs:'Jobs'};
+const LABEL={terminal:'Terminal',mindmap:'Mind Map',today:'Today',inbox:'Inbox',tasks:'Tasks',notes:'Notes',grooming:'Grooming',activity:'Activity',planning:'Planning',sunday:'Sunday',jobs:'Jobs'};
 function renderLauncher(){
   const c=COUNTS||{};
   launcher.innerHTML=`<div class="lhead"><div class="av">M</div><div><b>Metis</b> <span class="beta">beta</span><div>${COUNTS?`${c.documents??'?'} notes · ${c.open_tasks??'?'} open tasks · ${c.tags??TAGLIST.length} tags`:'loading…'}</div></div>
@@ -1939,6 +1941,59 @@ function buildPlanning(body){
     try{
       if(b.dataset.act==='promote'){await post('/planning/seeds/'+id+'/promote',{kind:'project'});toast('Promoted to a project.');}
       else if(b.dataset.act==='discard'){await post('/planning/seeds/'+id+'/discard',{});toast('Discarded.');}
+      await load();
+    }catch(err){toast(err.message,'err');}
+  });
+  load();
+}
+
+function buildSunday(body){
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
+  let D=null;
+  const draw=()=>{
+    const plan=D.plan||{},three=plan.big_three||[],blocks=(D.time_blocks&&D.time_blocks.blocks)||[];
+    const insights=D.insights||[],hint=D.monday_hint||{};
+    root.innerHTML=`<h2 style="margin:0 0 6px">System Sunday</h2>
+      <p class="faint">Clear, triage, reflect, pick a Big 3. Proposal only — nothing is written to a calendar.</p>
+      <h3 class="sec">Clear &amp; Capture</h3>
+      <p class="faint">${(D.inbox&&D.inbox.open)||0} open in the inbox · ${(D.proposals||[]).length} drafts · ${(D.engine_migrations||[]).length} engine migrations</p>
+      <form class="qlog" data-form="capture"><input class="in" name="text" placeholder="Brain dump into the inbox" aria-label="Brain dump" required><button class="btn pri">Capture</button></form>
+      <h3 class="sec">Big 3</h3>
+      <form class="qlog" data-form="plan">
+        ${[0,1,2].map(i=>`<input class="in" name="b${i}" value="${esc((three[i]&&three[i].text)||'')}" placeholder="Outcome ${i+1}" aria-label="Big 3 outcome ${i+1}">`).join('')}
+        <textarea class="in" name="went_well" placeholder="What went well" aria-label="What went well">${esc(plan.went_well||'')}</textarea>
+        <textarea class="in" name="friction" placeholder="Friction" aria-label="Friction">${esc(plan.friction||'')}</textarea>
+        <textarea class="in" name="lessons" placeholder="Lessons" aria-label="Lessons">${esc(plan.lessons||'')}</textarea>
+        <input class="in" name="first_thing" value="${esc((plan.monday_prep&&plan.monday_prep.first_thing)||'')}" placeholder="Monday first thing" aria-label="Monday first thing">
+        <button class="btn pri">Save week</button>
+      </form>
+      ${hint.first_thing?`<p class="faint">Monday hint (not saved): ${esc(hint.first_thing)}</p>`:''}
+      ${insights.map(item=>`<p class="faint">${esc(item.text||'')}: ${esc((item.notes||[]).map(n=>n.title||n.takeaway).join(', ')||'no vetted note')}</p>`).join('')}
+      <h3 class="sec">Time-block</h3>
+      <p class="faint">Proposal only.</p>
+      ${blocks.length?blocks.map(b=>`<div class="row"><span class="tt">${esc(b.label||b.kind)} <span class="muted">${esc(String(b.start||'').slice(0,16))}</span></span></div>`).join(''):'<div class="faint">No suggested blocks.</div>'}
+      <h3 class="sec">Triage</h3>
+      ${(D.proposals||[]).map(p=>`<div class="row" data-id="${esc(p.id)}"><span class="tt">${esc(p.takeaway||p.engine||p.entity_kind)} <span class="muted">${esc(p.evidence||'')}</span></span><button class="btn pri" data-act="accept">Accept</button><button class="btn" data-act="leave">Leave</button></div>`).join('')||'<div class="faint">No drafts waiting.</div>'}`;
+  };
+  const load=async()=>{try{D=await get('/sunday');draw();}catch(e){root.innerHTML=errHTML(e,true);}};
+  root.addEventListener('submit',async e=>{
+    const form=e.target.closest('form');if(!form)return;e.preventDefault();
+    try{
+      if(form.dataset.form==='capture'){await post('/capture',{text:form.text.value});toast('Captured to inbox.');}
+      else if(form.dataset.form==='plan'){
+        const big=[0,1,2].map(i=>form['b'+i].value.trim()).filter(Boolean).map(text=>({text}));
+        await send('PUT','/sunday/plan',{big_three:big,went_well:form.went_well.value,friction:form.friction.value,lessons:form.lessons.value,monday_prep:{first_thing:form.first_thing.value,logistics:[]}});
+        toast('Week saved.');
+      }
+      await load();
+    }catch(err){toast(err.message,'err');}
+  });
+  root.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;
+    const row=b.closest('[data-id]');if(!row)return;
+    try{
+      await post('/sunday/triage/'+row.dataset.id+'/decide',{accept:b.dataset.act==='accept'});
+      toast(b.dataset.act==='accept'?'Accepted.':'Left as it was.');
       await load();
     }catch(err){toast(err.message,'err');}
   });

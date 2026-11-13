@@ -6,6 +6,26 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-13 — Cursor Grok — Meer life systems, Slice C
+
+- Why: James approved System Sunday as one review PR. Do not merge or deploy.
+- Now: migration `0040_system_sunday` (after `0039_planning_audit`) adds `weekly_plans`
+  and `sunday_triage_proposals`. It inserts nothing. James records the Big 3, reflection,
+  and Monday prep text. AI triage stays a proposal until he accepts it. Accepting a
+  drafted takeaway vets that note. Time blocks are suggestions and do not write a
+  calendar. Seasonal focus reorders the Sunday insight pull only. The monthly pass,
+  Beautiful Life, checklist tables, and DRIVE friction are later slices. The Sunday job
+  prompt and allowlist in `noodle/bin/jobs/` and `server-bin/jobs/` are updated. The
+  shell script is unchanged. The operator must install the prompt and conf on the host.
+  The job is not run by this change.
+- Evidence: `uv run python -m pytest tests/test_sunday_review.py` plus the MCP allowlist
+  test and the planning-board tests. New tests pass. `ruff check` on the new module and
+  `api.py` is clean. `mcp_server.py` still has the pre-existing import-order and two
+  line-length findings. The four known API failures on main were not re-run as a fix
+  target.
+- Loose ends: do not backfill a weekly plan. Do not enable calendar writes. The host
+  cron still has the old prompt until the operator copies the new files.
+
 ## 2026-11-13 — Cursor Grok — Meer life systems, Slice B
 
 - Why: James approved the next slice (Planning tab and Life Engine audit) as one review PR,

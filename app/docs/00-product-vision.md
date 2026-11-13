@@ -97,7 +97,7 @@ The assistant can:
 - prepare briefings;
 - revise plans when circumstances change.
 
-Life Engines are the approved direction for how Areas, projects, and the weekly review evolve. The north star above is unchanged. The functional design and slice plan is `docs/plans/2026-11-12-meer-life-systems.md`. Slice A (engines replace Areas) is merged. Slice B adds the Planning tab and the Life Engine audit on top of that plan.
+Life Engines are the approved direction for how Areas, projects, and the weekly review evolve. The north star above is unchanged. The functional design and slice plan is `docs/plans/2026-11-12-meer-life-systems.md`. Slice A (engines replace Areas) is merged. Slice B adds the Planning tab and the Life Engine audit. Slice C extends the Sunday 12:00 PM CT review into System Sunday: a weekly Big 3, reflection, topic audit, propose-then-approve note triage, and time-block suggestions that do not write a calendar.
 
 ### Execute
 

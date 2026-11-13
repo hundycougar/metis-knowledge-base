@@ -6,11 +6,12 @@ Update it when priorities change; record *what was done* in `WORKLOG.md`, not he
 Owner goals, budget and preferences: see "Owner Context" in `AGENTS.md`.
 
 ## Now
-1. **Meer life systems, Slice B** (in review, not deployed) — Planning tab and Life Engine
-   audit in `docs/plans/2026-11-12-meer-life-systems.md`. Migration `0039_planning_audit` is
-   schema only. Do not insert scores, focus, or planning seeds on deploy. Do not run
-   `life_engines apply` unless James approves that separate step. Do not merge or deploy
-   until James approves this pull request.
+1. **Meer life systems, Slice C** (in review, not deployed) — System Sunday in
+   `docs/plans/2026-11-12-meer-life-systems.md`. Migration `0040_system_sunday` is schema
+   only. Do not insert a weekly plan or a triage proposal on deploy. Do not run the Sunday
+   job as part of deploy. Time blocks must not write a calendar. Do not merge until James
+   approves this pull request. `life_engines apply` is still a separate step.
+
 2. **About Me** (in review, not deployed) — `docs/plans/2026-11-about-me.md`.
    Biographer questions in the dashboard About tab. Questions are data; each answer is an ABOUT
    knowledge document. Approved 2026-11-09.
