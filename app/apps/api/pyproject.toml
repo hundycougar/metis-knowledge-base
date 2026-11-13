@@ -41,5 +41,13 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 
+[tool.ruff.lint.per-file-ignores]
+# The standalone UI modules are the exported live source. They embed SQL and HTML
+# whose line breaks are the markup, so the 100-character limit is not applied there.
+"src/personal_assistant_api/metis_activity.py" = ["E501"]
+"src/personal_assistant_api/metis_attachments.py" = ["E501"]
+"src/personal_assistant_api/metis_desktop.py" = ["E501"]
+"src/personal_assistant_api/metis_ui.py" = ["E501"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["personal_assistant_api"]

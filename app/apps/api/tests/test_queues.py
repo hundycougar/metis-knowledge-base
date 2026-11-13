@@ -158,3 +158,22 @@ def test_triage_proposes_a_queue_and_approval_files_the_task_there_with_its_link
     result = service.approve(other["id"], {"area_id": str(work["id"])})
     assert repository.rows[tasks.name][result["result_entity_id"]]["area_id"] == work["id"]
     assert repository.rows["entities"][result["result_entity_id"]]["scope"] == "WORK"
+
+
+def test_list_engines_returns_only_areas_with_a_slug() -> None:
+    """Legacy areas stay on list_queues and GET /areas. Engine pickers use the slug."""
+    service, _repository = _service()
+    legacy = service.create_area("Work", None, Scope.WORK)
+    blank = service.create_area("Personal", None, Scope.PERSONAL)
+    engine = service.create_area("Mind", None, Scope.PERSONAL, slug="mind")
+    # A stored blank slug is not an engine identity.
+    service.repository.rows["areas"][blank["id"]]["slug"] = "  "
+
+    engines = service.list_engines()
+    assert [row["id"] for row in engines] == [engine["id"]]
+    assert engines[0]["slug"] == "mind"
+    assert engines[0]["name"] == "Mind"
+
+    queues = service.list_queues()
+    assert {row["id"] for row in queues} == {legacy["id"], blank["id"], engine["id"]}
+    assert service.list_engines(offset=1, limit=10) == []

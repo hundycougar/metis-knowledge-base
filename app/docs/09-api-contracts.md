@@ -71,7 +71,7 @@ Tags are generic per the domain model and attach to any entity through `entity_t
 - `PATCH /api/v1/projects/{id}`
 - `DELETE /api/v1/projects/{id}` (non-destructive archive; accepts an optional audit `reason`)
 - `GET /api/v1/projects/{id}/status`
-- `GET /api/v1/engines` is the same list as `GET /api/v1/areas`. After the operator applies Life Engines, those rows are the engines (plus any old area that still has links).
+- `GET /api/v1/areas` lists every active area, including legacy areas that still have links and are waiting on a proposal. `GET /api/v1/engines` returns only Life Engine rows: active areas whose `slug` is non-blank. Engine pickers (the UI and `assistant.queue.list`) use that list. `offset` and `limit` apply after the slug filter.
 - `PATCH /api/v1/projects/{id}` also accepts `engine` (a Life Engine slug), `start_date`, and `target_date` (`YYYY-MM-DD`). `desired_outcome` and `success_criteria` were already accepted. Omit a field to leave it. `assistant.project.list` and `assistant.project.update` expose the same fields.
 - `GET /api/v1/engine-migrations` lists proposed Area → engine moves. `POST /api/v1/engine-migrations/{id}/decide` accepts `{accept, engine}` or rejects the proposal. Neither route moves high-confidence rows; that is the operator command in `docs/03-domain-data-model.md`.
 

@@ -1,11 +1,15 @@
 # Hermes dashboard plugin (Metis pane)
 
-Vendored snapshot of the installed plugin at
-`~/.hermes/plugins/personal-assistant/` on the Hermes VPS (source of truth
-for runtime; this copy is for versioning + review).
+Source of truth for the Hermes dashboard plugin and for the standalone Metis UI.
+The UI container bind-mounts this `dashboard/` directory read-only at `/plugin`
+and sets `METIS_PLUGIN_BACKEND=inprocess`, so writes call `harness_ops.run` in
+the UI image's Python. The Hermes dashboard on the host can still use the
+`docker` backend (the default when that variable is unset).
 
-Resync after editing the installed copy (`editor-src/` exists only in the repo):
-    rsync -a --delete --exclude editor-src/ ~/.hermes/plugins/personal-assistant/ hermes/dashboard-plugin/personal-assistant/
+This directory is the copy to deploy. Copy it onto the UI mount
+(`/home/box/metis/metis-ui-test-fix/plugin`) and, if the Hermes dashboard is
+still started on the host, onto `~/.hermes/plugins/personal-assistant/`.
+Leave `*.pre-*` backups in place. `editor-src/` exists only in the repo.
 
 ## Note editor (`dashboard/dist/editor.js`)
 

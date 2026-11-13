@@ -47,7 +47,7 @@ Life Engines replace Areas. The `areas` table is reused. After the operator appl
 | Money | `money` |
 | Environment | `environment` |
 
-`areas.name` is the label. `areas.slug` is the stable id and the mirrored knowledge tag. `areas.description` stays free for a later 10/10 definition. The structured `area_id` wins if a mirrored tag drifts.
+`areas.name` is the label. `areas.slug` is the stable id and the mirrored knowledge tag. `areas.description` stays free for a later 10/10 definition. The structured `area_id` wins if a mirrored tag drifts. `GET /api/v1/engines` and `assistant.queue.list` return only rows with a non-blank slug. `GET /api/v1/areas` still lists every active area, including legacy rows waiting on a proposal.
 
 Old Area rows are archived, not deleted, and only after their links have moved. The ledger is `area_migrations` (`PROPOSED`, `ACCEPTED`, `AUTO`, plus `REJECTED` and `REVERSED` so a proposal can be declined and a run can be undone without deleting the audit trail). High-confidence links (Work and Professional → Career, Learning → Mind) and the four live projects (AI Engineering Sprint → Mind; Arkansas – ARIES, CCA, and WA HBE → Career) move only when an operator runs:
 

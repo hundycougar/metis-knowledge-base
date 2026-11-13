@@ -312,6 +312,38 @@ def test_completed_tasks_route_is_not_shadowed_by_the_task_id_route(
     assert service.completed_query[1] == 25
 
 
+def test_engines_route_lists_only_engine_rows_and_areas_stays_complete(
+    client: tuple[TestClient, StubCoreService],
+) -> None:
+    test_client, service = client
+    mind = {"id": "mind", "name": "Mind", "slug": "mind"}
+    work = {"id": "work", "name": "Work", "slug": None}
+    blank = {"id": "blank", "name": "Personal", "slug": "  "}
+    service.engine_rows = [mind]
+    service.area_rows = [mind, work, blank]
+
+    def list_engines(offset: int = 0, limit: int = 50) -> list[dict[str, object]]:
+        service.engine_call = (offset, limit)
+        return service.engine_rows
+
+    def list_active(table: object, offset: int, limit: int) -> list[dict[str, object]]:
+        service.list_call = (str(getattr(table, "name", table)), offset, limit)
+        return service.area_rows
+
+    service.list_engines = list_engines  # type: ignore[method-assign]
+    service.list_active = list_active  # type: ignore[method-assign]
+
+    engines = test_client.get("/api/v1/engines?offset=0&limit=50")
+    areas = test_client.get("/api/v1/areas?offset=0&limit=50")
+
+    assert engines.status_code == 200
+    assert engines.json() == [mind]
+    assert service.engine_call == (0, 50)
+    assert areas.status_code == 200
+    assert areas.json() == [mind, work, blank]
+    assert service.list_call == ("areas", 0, 50)
+
+
 def test_completed_tasks_route_bounds_its_window(
     client: tuple[TestClient, StubCoreService],
 ) -> None:

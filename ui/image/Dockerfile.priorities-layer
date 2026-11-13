@@ -1,3 +1,0 @@
-# Metis desktop (2026-10-31): Today-window priorities get the task-list checkbox (POST /tasks/{id}/complete, PATCH /tasks/{id} to reopen).
-FROM metis-ui-test:dailynote-20261031
-COPY src/ /app/src/personal_assistant_api/

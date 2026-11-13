@@ -457,13 +457,25 @@ def recommend_priorities(
 
 
 @router.get("/areas", tags=["areas"])
-@router.get("/engines", tags=["areas"])
 def list_areas(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     service: CoreService = Depends(get_core_service),
 ) -> list[dict[str, object]]:
     return service.repository.list_active(areas, offset, limit)
+
+
+@router.get("/engines", tags=["areas"])
+def list_engines(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    service: CoreService = Depends(get_core_service),
+) -> list[dict[str, object]]:
+    """Life Engines only: active areas with a non-blank slug. ``GET /areas`` is unchanged."""
+    try:
+        return service.list_engines(offset, limit)
+    except ValidationError as error:
+        raise _translate_error(error) from error
 
 
 def _life_engines(service: KnowledgeService) -> LifeEngineService:

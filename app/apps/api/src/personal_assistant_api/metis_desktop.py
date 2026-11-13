@@ -29,11 +29,11 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 from pathlib import Path
 from statistics import median
+from urllib.request import Request, urlopen
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
 

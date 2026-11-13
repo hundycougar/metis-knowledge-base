@@ -1,3 +1,0 @@
-# Metis desktop (2026-10-31): Today window gets the classic Daily notes box (GET /daily, PUT /daily/notes, POST /daily/refresh).
-FROM metis-ui-test:notes-edit-20261031
-COPY src/ /app/src/personal_assistant_api/

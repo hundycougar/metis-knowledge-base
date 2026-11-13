@@ -1,13 +1,19 @@
-"""Personal Assistant Harness views and actions for the Hermes dashboard.
+"""Personal Assistant Harness views and actions for the Metis UI.
 
-Reads query the canonical PostgreSQL container directly: ADR-009 permits bypassing the
-application service layer where that is the simpler correct implementation, and a read
-cannot damage canonical state.
+Reads query canonical PostgreSQL directly: ADR-009 permits bypassing the application
+service layer where that is the simpler correct implementation, and a read cannot damage
+canonical state. Writes never do that. They call ``harness_ops.py``, which uses the same
+application services as the REST API and MCP tools, so validation, chunking, provenance
+and the audit event all happen normally. The request supplies only an op name and
+arguments against a fixed whitelist, never code.
 
-Writes never do that. They are dispatched to ``harness_ops.py`` inside the api container,
-which calls the same application services the REST API and MCP tools use, so validation,
-chunking, provenance and the audit event all happen normally. The request supplies only an
-op name and arguments against a fixed whitelist, never code.
+Two transports, chosen with ``METIS_PLUGIN_BACKEND``:
+
+- ``docker`` (default, the Hermes dashboard on the host): ``docker exec`` into the
+  Postgres container for reads, and a warm ``harness_ops.py --serve`` in the api container
+  for writes. Left in place so that dashboard can still be started.
+- ``inprocess`` (the standalone Metis UI): the same SQL over ``DATABASE_URL``, and
+  ``harness_ops.run`` in this process. No docker and no hermes-agent package.
 """
 
 from __future__ import annotations
@@ -47,7 +53,54 @@ def _credentials() -> tuple[str, str]:
     return user, database
 
 
-def _query_json(sql: str) -> object:
+def _backend() -> str:
+    return os.environ.get("METIS_PLUGIN_BACKEND", "docker").strip().lower()
+
+
+def _database_dsn() -> str:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        raise HTTPException(503, "DATABASE_URL is not configured")
+    prefix = "postgresql+psycopg://"
+    if url.startswith(prefix):
+        url = "postgresql://" + url[len(prefix):]
+    return url
+
+
+def _query_json_database(sql: str) -> object:
+    """The same SQL the docker path sent to psql, over a direct connection.
+
+    psycopg treats ``%`` as a placeholder, and these statements already contain
+    ``ILIKE '%…%'`` literals, so every percent sign is escaped first.
+    """
+    import psycopg
+
+    try:
+        with psycopg.connect(_database_dsn(), connect_timeout=5) as conn:
+            conn.execute("set statement_timeout = '25s'")
+            row = conn.execute(sql.replace("%", "%%")).fetchone()
+    except HTTPException:
+        raise
+    except Exception as error:
+        message = str(error).lower()
+        if "timeout" in message or "querycanceled" in type(error).__name__.lower():
+            raise HTTPException(504, "the harness database did not respond in time") from error
+        raise HTTPException(502, "the harness database rejected the read") from error
+    if row is None or row[0] is None:
+        return None
+    value = row[0]
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as error:
+            raise HTTPException(502, "the harness database rejected the read") from error
+    return value
+
+
+def _query_json_docker(sql: str) -> object:
     user, database = _credentials()
     try:
         result = subprocess.run(
@@ -62,6 +115,12 @@ def _query_json(sql: str) -> object:
         raise HTTPException(502, "the harness database rejected the read")
     payload = result.stdout.strip()
     return json.loads(payload) if payload else None
+
+
+def _query_json(sql: str) -> object:
+    if _backend() == "inprocess":
+        return _query_json_database(sql)
+    return _query_json_docker(sql)
 
 
 _REPLY_MARK = "@@harness-reply@@ "
@@ -155,8 +214,12 @@ class _WarmOps:
                 self._stop()
 
 
-_WARM = _WarmOps()
-threading.Thread(target=_WARM.prewarm, daemon=True).start()
+# The docker warm worker shells out at import. The standalone UI never wants that,
+# including when this module is imported by its tests.
+_WARM: _WarmOps | None = None
+if _backend() != "inprocess":
+    _WARM = _WarmOps()
+    threading.Thread(target=_WARM.prewarm, daemon=True).start()
 
 
 def _run_cold(command: dict) -> dict:
@@ -179,9 +242,25 @@ def _run_cold(command: dict) -> dict:
     return {}
 
 
+def _run_op_inprocess(op: str, args: dict) -> dict:
+    """Call the whitelisted operation in this process. Same reply shape as the docker worker."""
+    try:
+        import harness_ops
+    except ImportError as error:
+        raise HTTPException(503, "harness operations are not available") from error
+    payload = harness_ops.run({"op": op, "args": args})
+    if not payload.get("ok"):
+        raise HTTPException(400, payload.get("error") or "the harness rejected the operation")
+    return payload.get("result") or {}
+
+
 def _run_op(op: str, args: dict) -> dict:
     """Dispatch one whitelisted mutation through the harness service layer."""
+    if _backend() == "inprocess":
+        return _run_op_inprocess(op, args)
     command = {"op": op, "args": args}
+    if _WARM is None:
+        raise HTTPException(503, "docker is unavailable to the dashboard process")
     try:
         payload = _WARM.call(command, timeout=120)
         if payload is None:
@@ -285,7 +364,8 @@ def today() -> dict[str, object]:
 def inbox() -> dict[str, object]:
     rows = _query_json(
         "select coalesce(json_agg(row_to_json(x) order by x.captured_at desc), '[]'::json) from ("
-        "select i.id, i.captured_text, i.status, i.captured_at from inbox_items i"
+        "select i.id, i.captured_text, i.status, i.captured_at,"
+        " i.metadata->'attachment' as attachment from inbox_items i"
         " join entities e on e.id=i.id where e.archived_at is null"
         " and i.status <> 'PROCESSED' limit 100) x"
     )
@@ -302,20 +382,41 @@ def projects() -> dict[str, object]:
     return {"projects": rows or []}
 
 
-@router.get("/areas")
-def areas() -> dict[str, object]:
-    """Active areas, which nest as queues; the client builds the "Media › AI" paths."""
+def _area_rows() -> list:
+    """Active areas. ``slug`` is included once migration 0038 has added the column."""
     parent = " a.parent_area_id," if _column_exists("parent_area_id", "areas") else ""
+    slug = " a.slug," if _column_exists("slug", "areas") else ""
     rows = _query_json(
         "select coalesce(json_agg(row_to_json(x) order by x.name), '[]'::json) from ("
-        f"select a.id, a.name,{parent} a.description, e.scope,"
+        f"select a.id, a.name,{parent}{slug} a.description, e.scope,"
         " (select count(*) from tasks t join entities te on te.id=t.id"
         "  where t.area_id=a.id and te.archived_at is null"
         f"  and t.status not in {_TERMINAL}) as open_tasks"
         " from areas a join entities e on e.id=a.id"
         " where e.archived_at is null limit 200) x"
     )
-    return {"areas": rows or []}
+    return list(rows or [])
+
+
+def _is_engine_row(row: object) -> bool:
+    if not isinstance(row, dict):
+        return False
+    slug = row.get("slug")
+    return isinstance(slug, str) and bool(slug.strip())
+
+
+@router.get("/areas")
+def areas() -> dict[str, object]:
+    """Active areas, including legacy areas still waiting on an engine proposal."""
+    return {"areas": _area_rows()}
+
+
+@router.get("/engines")
+def engines() -> dict[str, object]:
+    """Life Engines only: areas with a non-blank slug. Engine pickers use this list."""
+    if not _column_exists("slug", "areas"):
+        return {"engines": []}
+    return {"engines": [row for row in _area_rows() if _is_engine_row(row)]}
 
 
 _TERMINAL = "('DONE', 'CANCELLED')"
@@ -475,6 +576,39 @@ def tasks(
             row for row in tasks_rows if str(row.get("status")) not in {"DONE", "CANCELLED"}
         ]
     return {"tasks": tasks_rows, "status": view.strip().lower() or status}
+
+
+# ------------------------------------------------------------------ tags
+
+
+def _tag_aliases_available() -> bool:
+    """tag_aliases lands with migration 0035; before it the picker simply has no aliases."""
+    try:
+        return bool(_query_json("select to_jsonb(to_regclass('public.tag_aliases') is not null)"))
+    except HTTPException:
+        return False
+
+
+@router.get("/tags")
+def tag_vocabulary() -> dict[str, object]:
+    """Every tag with its usage count (most used first) for the tag picker, plus ACTIVE aliases.
+
+    Compact keys (n = name, u = uses; a = alias, c = canonical) keep the ~5k-tag list small;
+    the picker loads it once per page and matches client-side.
+    """
+    tags = _query_json(
+        "select coalesce(json_agg(json_build_object('n', x.name, 'u', x.uses)"
+        " order by x.uses desc, x.name), '[]'::json) from ("
+        " select t.name, count(et.tag_id) as uses from tags t"
+        " left join entity_tags et on et.tag_id = t.id group by t.name) x"
+    ) or []
+    aliases: object = []
+    if _tag_aliases_available():
+        aliases = _query_json(
+            "select coalesce(json_agg(json_build_object('a', a.alias_name, 'c', t.name)), '[]'::json)"
+            " from tag_aliases a join tags t on t.id = a.canonical_tag_id where a.status = 'ACTIVE'"
+        ) or []
+    return {"tags": tags, "aliases": aliases}
 
 
 @router.get("/people")
@@ -882,7 +1016,12 @@ def index_note(document_id: str) -> dict[str, object]:
 # back under this router's auth. This is plugin-local state, not canonical
 # harness data — the note itself still stores only markdown text.
 
-_IMAGE_DIR = Path(__file__).resolve().parent / "images"
+def _image_dir() -> Path:
+    """Plugin images. ``METIS_PLUGIN_IMAGE_DIR`` is the writable dir when the bundle is read-only."""
+    override = os.environ.get("METIS_PLUGIN_IMAGE_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parent / "images"
 _IMAGE_MAX_BYTES = 8 * 1024 * 1024
 _IMAGE_TYPES = {
     "image/png": ".png",
@@ -914,12 +1053,13 @@ def upload_image(body: ImageUpload) -> dict[str, object]:
         raise HTTPException(400, "image payload is empty")
     if len(data) > _IMAGE_MAX_BYTES:
         raise HTTPException(413, "image is too large (8 MB cap)")
-    _IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    directory = _image_dir()
+    directory.mkdir(parents=True, exist_ok=True)
     import secrets as _secrets
     from datetime import datetime as _dt
 
     name = f"{_dt.now():%Y%m%d_%H%M%S}_{_secrets.token_hex(4)}{ext}"
-    (_IMAGE_DIR / name).write_bytes(data)
+    (directory / name).write_bytes(data)
     return {"ok": True, "name": name, "url": f"/api/plugins/personal-assistant/image/{name}", "bytes": len(data)}
 
 
@@ -929,8 +1069,9 @@ def get_image(name: str):
 
     if not re.fullmatch(r"[0-9A-Za-z_.-]+", name or "") or ".." in name:
         raise HTTPException(400, "bad image name")
-    target = (_IMAGE_DIR / name).resolve()
-    if not target.is_relative_to(_IMAGE_DIR.resolve()) or not target.is_file():
+    directory = _image_dir().resolve()
+    target = (directory / name).resolve()
+    if not target.is_relative_to(directory) or not target.is_file():
         raise HTTPException(404, "image not found")
     media = next((m for m, e in _IMAGE_TYPES.items() if e == target.suffix), "application/octet-stream")
     return FileResponse(target, media_type=media, headers={"Cache-Control": "private, max-age=86400"})
@@ -969,7 +1110,70 @@ def review_counts() -> dict[str, object]:
         "'memories', (select count(*) from memories m join entities e on e.id=m.id"
         " where e.archived_at is null and m.status='SUGGESTED'))"
     )
-    return {"counts": counts or {}}
+    counts = dict(counts or {})
+    if _grooming_available():
+        counts["grooming"] = _query_json(
+            "select count(*) from grooming_suggestions where status='PENDING'"
+        ) or 0
+    return {"counts": counts}
+
+
+# -------------------------------------------------------------- grooming
+
+_GROOMING_KINDS = ("TAG_MERGE", "TAG_TYPO", "TITLE", "PROJECT_REF", "ENTITY_ALIAS")
+
+
+def _grooming_available() -> bool:
+    try:
+        return bool(_query_json(
+            "select to_regclass('public.grooming_suggestions') is not null"
+        ))
+    except HTTPException:
+        return False
+
+
+@router.get("/grooming")
+def grooming_queue(kind: str = "", offset: int = 0, limit: int = 50) -> dict[str, object]:
+    """Pending grooming suggestions (tag merges, typos, title-like tags, project refs, aliases)."""
+    if not _grooming_available():
+        return {"suggestions": [], "counts": {}}
+    limit = max(1, min(int(limit), 200))
+    offset = max(0, int(offset))
+    where = "status='PENDING'"
+    if kind:
+        if kind not in _GROOMING_KINDS:
+            raise HTTPException(400, "unknown grooming kind")
+        where += f" and kind='{kind}'"
+    order = ("case kind when 'TAG_MERGE' then 0 when 'TAG_TYPO' then 1 when 'PROJECT_REF' then 2"
+             " when 'TITLE' then 3 else 4 end")
+    rows = _query_json(
+        "select coalesce(json_agg(row_to_json(x) order by x.o, x.weight desc, x.created_at),"
+        " '[]'::json) from (select id, kind, title, payload, created_at, " + order + " as o,"
+        " coalesce((select sum(value::int) from jsonb_each_text(coalesce(payload->'uses',"
+        " '{}'::jsonb))), 0) as weight from grooming_suggestions where " + where +
+        " order by o, weight desc, created_at offset " + str(offset) + " limit " + str(limit) + ") x"
+    )
+    counts = _query_json(
+        "select coalesce(json_object_agg(kind, n), '{}'::json) from (select kind, count(*) n"
+        " from grooming_suggestions where status='PENDING' group by kind) x"
+    )
+    return {"suggestions": rows or [], "counts": counts or {}}
+
+
+@router.post("/grooming/{suggestion_id}/decide")
+def grooming_decide(suggestion_id: str, body: dict | None = None) -> dict[str, object]:
+    body = body or {}
+    decision = str(body.get("decision") or "")
+    if decision not in {"merge", "keep", "dismiss"}:
+        raise HTTPException(400, "decision must be merge, keep or dismiss")
+    into = body.get("into")
+    if into is not None and (not isinstance(into, str) or len(into) > 100):
+        raise HTTPException(400, "into must be a tag name")
+    return _run_op(
+        "grooming_decide",
+        {"suggestion_id": _require_uuid(suggestion_id, "suggestion_id"), "decision": decision,
+         "into": into},
+    )
 
 
 @router.get("/proposals")

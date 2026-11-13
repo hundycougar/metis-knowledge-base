@@ -15,7 +15,7 @@ secrets. It was exported from `/home/box/metis` on the server plus the box-side 
 | Path | What it is |
 |---|---|
 | `app/` | The `personal-assistant-design` working tree as deployed (originally `hundycougar/hostedhermes`, branch `main` @ `54f1e02` + uncommitted server changes). `apps/api` is byte-identical to `/app` in the running API image (`personal-assistant-design-python`), migrations `0001`–`0035`. Also `compose.yaml`, `infra/docker/compose.production.yaml`, Dockerfiles, docs/ADRs, `hermes/` (agent runner, dashboard plugin, mobile portal, cron scripts as committed). |
-| `ui/` | The standalone Metis web UI container `metis-ui-test`. `ui/src/` is the exact `personal_assistant_api` source inside the running UI image (PR #1 branch + PWA + attachments + grooming; it differs from `app/apps/api/src`). `ui/plugin/` is the bind-mounted plugin (`plugin_api.py`, `harness_ops.py`, `dist/index.js`, editor source). `ui/run-ui.sh` recreates the container; `ui/image/` holds the layer Dockerfiles; `ui/metis-ui-test.env.example` lists env var names. |
+| `ui/` | How the standalone web UI container is built and recreated. `ui/Dockerfile` builds an image from `app/apps/api` (one tree: life engines, the `metis_*` UI modules, and the rest of the package). `ui/run-ui.sh` recreates `metis-ui-test` on `127.0.0.1:8787`. The plugin source is `app/hermes/dashboard-plugin/personal-assistant/dashboard/` and is bind-mounted, not baked into the image. `ui/metis-ui-test.env.example` lists env var names only. Desktop parts and e2e scripts stay under `ui/desktop/`. |
 | `deploy/` | `prod.sh` (compose wrapper), `start-all.sh`, `check-metis.sh`, `crontab.txt` (server user `box` crontab), `crontab.noodle.txt` (box-side AI jobs), `systemd/` units (Hermes dashboard :9119, mobile portal :9120), `env.production.example` (names only), API image overlay Dockerfile, and one-off tooling (`tools/`). |
 | `server-bin/` | `/home/box/metis/bin` on the server: `run-job.sh` (cron runner), `discord_post.sh`, `agent_job.sh`, start scripts, weekly agent-job prompts/configs, MCP client configs. |
 | `hermes-scripts/` | The live cron job scripts from `~/.hermes/scripts` that `run-job.sh` executes (newer than `app/hermes/scripts`, e.g. `metis_grooming.sh`, `metis_entity_refresh.sh`, S3 backup). |
@@ -27,8 +27,28 @@ secrets. It was exported from `/home/box/metis` on the server plus the box-side 
   (`docker compose --env-file .env.production -f compose.yaml -f infra/docker/compose.production.yaml ...`)
   from `/home/box/metis/personal-assistant-design`. Services: `postgres` (pgvector 0.8.1/pg17), `neo4j` 5.26,
   `api`, `worker`, `embedder`, `capture-worker`, `beszel` + `beszel-agent`. Migrations: Alembic (`apps/api/migrations`).
-- **UI**: `ui/run-ui.sh` runs `metis-ui-test` (`docker run`, not compose) on the compose network, bound to
-  `127.0.0.1:8787`, with the plugin dir bind-mounted read-only.
+- **UI**: one image built from `app/apps/api`, then `ui/run-ui.sh` (`docker run`, not compose)
+  on the compose network, bound to `127.0.0.1:8787`, plugin bind-mounted read-only. The old
+  overlay Dockerfiles are retired. Build, deploy, and roll back without editing the env file:
+
+  ```sh
+  # on the repo checkout, from the repository root
+  docker build -f ui/Dockerfile -t metis-ui-test:life-engines-ui app/apps/api
+  # keep the current image and plugin so a bad tag can be undone
+  docker tag metis-ui-test:about-me-20261109 metis-ui-test:pre-life-engines-ui
+  cp -a /home/box/metis/metis-ui-test-fix/plugin /home/box/metis/metis-ui-test-fix/plugin.pre-life-engines-ui
+  # copy the repo plugin onto the mount (the image does not contain it).
+  # Do not use --delete: *.pre-* rollback copies in that directory must stay.
+  rsync -a --exclude '*.pre-*' --exclude '*.phaseA-*' --exclude 'editor-src/node_modules' \
+    app/hermes/dashboard-plugin/personal-assistant/dashboard/ \
+    /home/box/metis/metis-ui-test-fix/plugin/
+  METIS_UI_IMAGE=metis-ui-test:life-engines-ui bash ui/run-ui.sh
+  curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/login   # expect 200
+  ```
+
+  Rollback: `METIS_UI_IMAGE=metis-ui-test:pre-life-engines-ui bash ui/run-ui.sh` after restoring
+  the plugin directory from `plugin.pre-life-engines-ui`. The database is not touched.
+  `life_engines apply` is a separate operator step and is not part of this image swap.
 - **Hermes dashboard / mobile portal**: systemd units in `deploy/systemd/` (the Hermes agent framework itself is third-party and not included).
 - **Cron**: `deploy/crontab.txt` (CRON_TZ=America/Chicago) runs `server-bin/run-job.sh <job> <local|discord> <script>`,
   which executes scripts from `~/.hermes/scripts` (`hermes-scripts/`) and posts non-empty output to Discord.
@@ -105,7 +125,7 @@ An alternate "hacker desktop" interface at `https://metis.tail8bf3d1.ts.net:8787
 `metis-ui-test` container behind the same login. The classic UI at `/` is unchanged apart from a small
 "Desktop view beta" link in its top bar. The desktop launcher has a "← Classic view" link back.
 
-- **Source**: `ui/src/personal_assistant_api/metis_ui_static/desktop/index.html` is one static file with no build
+- **Source**: `app/apps/api/src/personal_assistant_api/metis_ui_static/desktop/index.html` is one static file with no build
   toolchain. It is assembled from `ui/desktop/parts/*` by `ui/desktop/assemble.py`. `metis_ui.py` serves `/desktop` with
   `Cache-Control: no-store`. When you are not logged in, document requests redirect to `/login`.
 - **Data**: the desktop calls the same `/api/plugins/personal-assistant/*` endpoints as the classic UI, with the same
@@ -124,9 +144,7 @@ An alternate "hacker desktop" interface at `https://metis.tail8bf3d1.ts.net:8787
   - Tasks: complete or reopen.
   - Inbox: approve or reject proposals, and convert or process captures.
   - Grooming: Merge, Keep both or Dismiss.
-- **Deploy**: build `ui/image/Dockerfile.desktop-layer` (FROM `metis-ui-test:grooming-20261030`, then copy the three files
-  into `/app/src/personal_assistant_api/`) as `metis-ui-test:desktop-20261031`, then run `ui/run-ui.sh`. It adds the
-  `/home/box/metis/logs/cron:/cronlogs:ro` mount.
+- **Deploy**: historical. The overlay layer Dockerfiles are retired. Build `ui/Dockerfile` and run `ui/run-ui.sh` as described above. The desktop page is served from the API package's `metis_ui_static/desktop/index.html`.
 - **Rollback**: restore `run-ui.sh.pre-desktop-20261031` (image `grooming-20261030`) and rerun it. The DB is not touched.
 - **Tests**: `ui/desktop/e2e/` holds the Playwright scripts. `ro.test.js` runs against a read-only staging container on prod data.
   `rw*.test.js` run only against a staging container on the scratch DB `assistant_groomtest`. Start both with
@@ -153,8 +171,8 @@ An alternate "hacker desktop" interface at `https://metis.tail8bf3d1.ts.net:8787
 - **Terminal**: `new task <title>` and `new note <title> [-- text]` use the same `POST /tasks` and `/notes` as classic,
   and each asks y/N first.
 - Also fixed: reloading before the saved layout finished restoring could save an empty layout.
-- **Deploy**: build `ui/image/Dockerfile.desktop2-layer`, then run `ui/run-ui.sh`, which adds the
-  `/var/spool/cron/crontabs:/crontabs:ro` mount. **Rollback**: restore `run-ui.sh.pre-desktop2-20261031` (image `desktop-20261031`) and rerun it.
+- **Deploy**: historical overlay. The current image is `ui/Dockerfile`, and `ui/run-ui.sh` already mounts
+  `/var/spool/cron/crontabs:/crontabs:ro`. **Rollback**: use the image tag from the UI section above.
 - **Tests**: `ro2.test.js` runs on read-only staging. `rw3.test.js` runs on the scratch DB and checks task edit, discard, file-as and terminal new.
 
 ### Today window: daily notes (2026-10-31, image `metis-ui-test:dailynote-20261031`)
