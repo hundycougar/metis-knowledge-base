@@ -1079,11 +1079,15 @@ def get_image(name: str):
 
 @router.post("/areas")
 def create_area(body: dict) -> dict[str, object]:
+    engine = (body.get("engine") or body.get("slug") or "").strip()
     if not (body.get("name") or "").strip():
         raise HTTPException(400, "an area needs a name")
     if body.get("parent_area_id"):
         _require_uuid(body["parent_area_id"], "parent_area_id")
-    return _run_op("create_area", body)
+    payload = dict(body)
+    if engine:
+        payload["engine"] = engine
+    return _run_op("create_area", payload)
 
 
 @router.patch("/areas/{area_id}")
@@ -1218,6 +1222,58 @@ def decide_engine_migration(migration_id: str, body: dict | None = None) -> dict
         "decide_engine_migration",
         {**payload, "migration_id": _require_uuid(migration_id, "migration_id")},
     )
+
+
+@router.get("/planning")
+def planning() -> dict[str, object]:
+    """Planning tab. Reads go through the service so note-mix and scores stay in one place."""
+    return _run_op("planning_board", {})
+
+
+@router.post("/planning/seeds")
+def planning_add(body: dict) -> dict[str, object]:
+    if not (body.get("title") or "").strip():
+        raise HTTPException(400, "a planning seed needs a title")
+    if body.get("area_id"):
+        _require_uuid(body["area_id"], "area_id")
+    return _run_op("planning_add", body)
+
+
+@router.patch("/planning/seeds/{seed_id}")
+def planning_update(seed_id: str, body: dict) -> dict[str, object]:
+    return _run_op("planning_update", {**body, "seed_id": _require_uuid(seed_id, "seed_id")})
+
+
+@router.post("/planning/seeds/{seed_id}/promote")
+def planning_promote(seed_id: str, body: dict | None = None) -> dict[str, object]:
+    return _run_op(
+        "planning_promote",
+        {**(body or {}), "seed_id": _require_uuid(seed_id, "seed_id")},
+    )
+
+
+@router.post("/planning/seeds/{seed_id}/discard")
+def planning_discard(seed_id: str) -> dict[str, object]:
+    return _run_op("planning_discard", {"seed_id": _require_uuid(seed_id, "seed_id")})
+
+
+@router.post("/planning/scores")
+def planning_score(body: dict) -> dict[str, object]:
+    if body.get("area_id"):
+        _require_uuid(body["area_id"], "area_id")
+    return _run_op("planning_score", body)
+
+
+@router.put("/planning/focus")
+def planning_focus(body: dict) -> dict[str, object]:
+    if body.get("area_id"):
+        _require_uuid(body["area_id"], "area_id")
+    return _run_op("planning_focus", body)
+
+
+@router.put("/planning/engines/{engine}/definition")
+def planning_define(engine: str, body: dict) -> dict[str, object]:
+    return _run_op("planning_define", {**body, "engine": engine})
 
 
 @router.post("/proposals/{proposal_id}/reject")

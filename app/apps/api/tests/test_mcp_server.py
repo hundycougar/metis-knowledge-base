@@ -87,6 +87,16 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.project.create",
         "assistant.project.list",
         "assistant.project.update",
+        "assistant.engine.scores",
+        "assistant.engine.score",
+        "assistant.engine.focus",
+        "assistant.engine.focus_set",
+        "assistant.engine.define",
+        "assistant.planning.list",
+        "assistant.planning.add",
+        "assistant.planning.update",
+        "assistant.planning.promote",
+        "assistant.planning.discard",
         "assistant.note.index",
     }
     server = build_server()

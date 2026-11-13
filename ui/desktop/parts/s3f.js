@@ -111,3 +111,54 @@ function buildActivity(body){
   load();
   return{destroy:()=>{}};
 }
+
+function buildPlanning(body){
+  const root=h(`<div class="scroll pad">${loadingHTML}</div>`);body.appendChild(root);
+  let D=null;
+  const engOpts=sel=>`<option value="">Choose</option>`+(D.engines||[]).filter(e=>e.present).map(e=>`<option value="${esc(e.slug)}"${e.slug===sel?' selected':''}>${esc(e.name)}</option>`).join('');
+  const draw=()=>{
+    const seeds=D.seeds||[],engines=D.engines||[],mix=D.note_mix||{};
+    const week=(mix.week&&mix.week.engines)||{},quarter=(mix.quarter&&mix.quarter.engines)||{};
+    const low=D.lowest,projects=D.projects_by_engine||{};
+    root.innerHTML=`<h2 style="margin:0 0 6px">Planning</h2>
+      <p class="faint">Stuck in my head, then the Life Engine audit. Scores are only ones you enter.</p>
+      <h3 class="sec">Stuck in my head</h3>
+      ${seeds.length?seeds.map(s=>`<div class="row" data-id="${esc(s.id)}"><span class="tt"><b>${esc(s.title)}</b> <span class="muted">${esc(s.engine||'')}</span>${s.note?`<div class="faint">${esc(s.note)}</div>`:''}</span><button class="btn pri" data-act="promote">Promote to project</button><button class="btn" data-act="discard">Discard</button></div>`).join(''):'<div class="faint">Nothing parked here.</div>'}
+      <form class="qlog" data-form="seed"><input class="in" name="title" placeholder="A project or system" aria-label="Title" required><input class="in" name="note" placeholder="Note" aria-label="Note"><select class="in" name="engine" aria-label="Engine" required>${engOpts('')}</select><button class="btn pri">Add</button></form>
+      <h3 class="sec">Life Engine audit</h3>
+      <div class="faint">${low?`Lowest recorded score is ${low.score} (${esc((low.engines||[]).join(', '))}). That is the engine to inspect.`:'No scores yet. The first quarterly audit starts from a blank history.'}</div>
+      ${engines.map(e=>{const w=week[e.slug]||{},q=quarter[e.slug]||{};
+        return `<form class="qlog" data-form="engine" data-slug="${esc(e.slug)}"><b>${esc(e.name)}</b> <span class="faint">week ${w.documents||0} notes · ${w.items||0} items · quarter ${q.documents||0} notes · ${q.items||0} items${e.latest_score?` · latest ${e.latest_score.score}`:' · no score yet'}</span>${e.present?`<input class="in" name="definition" value="${esc(e.description||'')}" placeholder="10/10" aria-label="10/10 definition"><input class="in" name="score" type="number" min="1" max="10" placeholder="1-10" aria-label="Score" style="width:70px"><input class="in" name="notes" placeholder="Ripple / surplus" aria-label="Ripple or surplus"><button class="btn pri">Save</button>`:'<span class="faint">Not created yet.</span>'}</form>`;}).join('')}
+      <h3 class="sec">Seasonal focus</h3>
+      <form class="qlog" data-form="focus"><select class="in" name="engine" aria-label="Seasonal focus">${engOpts((D.focus&&D.focus.engine)||'')}</select><input class="in" name="notes" value="${esc((D.focus&&D.focus.notes)||'')}" placeholder="Notes" aria-label="Focus notes"><button class="btn pri">Save focus</button></form>
+      <h3 class="sec">DRIVE projects by engine</h3>
+      ${Object.keys(projects).length?Object.keys(projects).map(slug=>`<div><div class="faint">${esc(slug)}</div>${projects[slug].map(p=>`<div class="row"><span class="tt">${esc(p.title)} <span class="muted">${esc(p.status||'')}${p.desired_outcome?'':' · outcome empty'}</span></span></div>`).join('')}</div>`).join(''):'<div class="faint">No current projects.</div>'}`;
+  };
+  const load=async()=>{try{D=await get('/planning');draw();}catch(e){root.innerHTML=errHTML(e,true);}};
+  root.addEventListener('submit',async e=>{
+    const form=e.target.closest('form');if(!form)return;e.preventDefault();
+    const kind=form.dataset.form;
+    try{
+      if(kind==='seed'){await post('/planning/seeds',{title:form.title.value,note:form.note.value,engine:form.engine.value});toast('Saved in your head.');}
+      else if(kind==='focus'){await send('PUT','/planning/focus',{engine:form.engine.value,notes:form.notes.value});toast('Seasonal focus saved.');}
+      else if(kind==='engine'){
+        await send('PUT','/planning/engines/'+encodeURIComponent(form.dataset.slug)+'/definition',{description:form.definition.value});
+        if(form.score.value)await post('/planning/scores',{engine:form.dataset.slug,score:Number(form.score.value),notes:form.notes.value});
+        toast('Saved.');
+      }
+      await load();
+    }catch(err){toast(err.message,'err');}
+  });
+  root.addEventListener('click',async e=>{
+    const b=e.target.closest('[data-act]');if(!b)return;
+    const row=b.closest('[data-id]');if(!row)return;
+    const id=row.dataset.id;
+    try{
+      if(b.dataset.act==='promote'){await post('/planning/seeds/'+id+'/promote',{kind:'project'});toast('Promoted to a project.');}
+      else if(b.dataset.act==='discard'){await post('/planning/seeds/'+id+'/discard',{});toast('Discarded.');}
+      await load();
+    }catch(err){toast(err.message,'err');}
+  });
+  load();
+}
+

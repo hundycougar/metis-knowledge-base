@@ -6,6 +6,28 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-13 — Cursor Grok — Meer life systems, Slice B
+
+- Why: James approved the next slice (Planning tab and Life Engine audit) as one review PR,
+  plus the Slice A admin "Add engine" form, which created a slugless area.
+- Now: migration `0039_planning_audit` (after `0038_life_engines`) adds `planning_seeds`,
+  `life_engine_scores`, and `life_engine_focus`. It inserts nothing. Seeds are not inbox
+  items, because an UNPROCESSED inbox row is triaged overnight. Promoting a seed creates a
+  project with DRIVE fields empty. Checklist promotion waits for Slice F. Scores are
+  append-only and only what James enters. One seasonal focus per quarter. Note-mix counts
+  documents and items in the current week and quarter. The Planning tab is in the classic
+  UI and the desktop Planning window. Add engine creates one of the seven slugged engines;
+  Add area is the legacy slugless path. HTTP, the plugin, and MCP expose the same service.
+  Read-only MCP tokens get the three read tools only. Not deployed. `life_engines apply`
+  is still a separate approved step.
+- Evidence: `uv run python -m pytest` for the planning, life-engine, queue, UI, MCP
+  allowlist, and area-create tests. New tests pass. Full API suite still has the four
+  known failures on `main`. `ruff check` on the new modules is clean; pre-existing ruff
+  failures in `mcp_server.py` are unchanged.
+- Loose ends: do not backfill scores or seeds. Seasonal focus does not yet boost
+  `knowledge.context` (Slice C). Note-mix uses the document's current engine. Routine
+  checklists are Slice F.
+
 ## 2026-11-13 — Cursor Grok — live UI is the repo
 
 - Why: the API/MCP Slice A deploy could not reach the web UI. The UI image was an overlay

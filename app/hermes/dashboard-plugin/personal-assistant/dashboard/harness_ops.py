@@ -306,14 +306,16 @@ def index_note(session, args):
 
 
 def create_area(session, args):
-    """Create a queue; a top-level one may be WORK, a sub-queue takes its parent's scope."""
+    """Create a Life Engine when ``engine`` is set, or a legacy area when it is not."""
+    engine = (args.get("engine") or args.get("slug") or "").strip() or None
     area = _core(session).create_area(
         args["name"],
         args.get("description") or None,
         Scope.WORK if args.get("scope") == "WORK" else Scope.PERSONAL,
         parent_area_id=_parse_uuid(args.get("parent_area_id")),
+        slug=engine,
     )
-    return {"id": str(area["id"]), "name": area["name"]}
+    return {"id": str(area["id"]), "name": area["name"], "slug": area.get("slug")}
 
 
 def update_area(session, args):
@@ -483,6 +485,63 @@ def decide_engine_migration(session, args):
         accept=bool(args.get("accept", True)),
     )
     return {"id": str(row["id"]), "status": row["status"]}
+
+
+def _planning(session):
+    from personal_assistant_api.planning_board import PlanningBoardService
+
+    return PlanningBoardService(CoreRepository(session), actor=ACTOR)
+
+
+def planning_board(session, _args):
+    return _planning(session).board()
+
+
+def planning_add(session, args):
+    return _planning(session).add_seed(
+        args.get("title") or "",
+        args.get("note"),
+        engine=args.get("engine") or None,
+        area_id=args.get("area_id") or None,
+    )
+
+
+def planning_update(session, args):
+    changes = {
+        key: args[key] for key in ("title", "note", "engine", "area_id") if key in args
+    }
+    return _planning(session).update_seed(UUID(args["seed_id"]), changes)
+
+
+def planning_promote(session, args):
+    return _planning(session).promote_seed(UUID(args["seed_id"]), kind=args.get("kind") or "project")
+
+
+def planning_discard(session, args):
+    return _planning(session).discard_seed(UUID(args["seed_id"]))
+
+
+def planning_score(session, args):
+    return _planning(session).record_score(
+        engine=args.get("engine") or None,
+        area_id=args.get("area_id") or None,
+        score=args.get("score"),
+        notes=args.get("notes"),
+        scored_on=args.get("scored_on"),
+    )
+
+
+def planning_focus(session, args):
+    return _planning(session).set_focus(
+        engine=args.get("engine") or None,
+        area_id=args.get("area_id") or None,
+        quarter=args.get("quarter") or None,
+        notes=args.get("notes"),
+    )
+
+
+def planning_define(session, args):
+    return _planning(session).set_definition(args.get("engine") or "", args.get("description"))
 
 
 def add_dependency(session, args):
@@ -672,6 +731,14 @@ OPS = {
     "reject_proposal": reject_proposal,
     "list_engine_migrations": list_engine_migrations,
     "decide_engine_migration": decide_engine_migration,
+    "planning_board": planning_board,
+    "planning_add": planning_add,
+    "planning_update": planning_update,
+    "planning_promote": planning_promote,
+    "planning_discard": planning_discard,
+    "planning_score": planning_score,
+    "planning_focus": planning_focus,
+    "planning_define": planning_define,
     "add_memory": add_memory,
     "update_memory": update_memory,
     "set_memories_status": set_memories_status,

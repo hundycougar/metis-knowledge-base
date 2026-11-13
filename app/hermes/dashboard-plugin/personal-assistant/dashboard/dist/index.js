@@ -2648,13 +2648,159 @@
           h(Notice, { text: msg, error: true }))));
   }
 
+  // --------------------------------------------------------------- Planning
+  function Planning() {
+    const [data, setData] = React.useState(null);
+    const [msg, setMsg] = React.useState("");
+    const [err, setErr] = React.useState(false);
+    const [seed, setSeed] = React.useState({ title: "", note: "", engine: "" });
+    const [focus, setFocus] = React.useState({ engine: "", notes: "" });
+    function say(text, isErr) { setMsg(text); setErr(!!isErr); }
+    function load() {
+      api("/planning").then(function (d) {
+        setData(d);
+        const current = d.focus || {};
+        setFocus({ engine: current.engine || "", notes: current.notes || "" });
+      }).catch(function (x) { say(x.message, true); });
+    }
+    React.useEffect(load, []);
+    function addSeed(e) {
+      e.preventDefault();
+      post("/planning/seeds", { title: seed.title, note: seed.note, engine: seed.engine })
+        .then(function () { setSeed({ title: "", note: "", engine: "" }); say("Saved in your head."); load(); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function promote(id) {
+      post("/planning/seeds/" + id + "/promote", { kind: "project" })
+        .then(function () { say("Promoted to a project. Outcome and dates stay empty until you fill them."); load(); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function discard(id) {
+      post("/planning/seeds/" + id + "/discard", {})
+        .then(function () { say("Discarded."); load(); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function saveScore(slug, score, notes) {
+      post("/planning/scores", { engine: slug, score: Number(score), notes: notes })
+        .then(function () { say("Score recorded."); load(); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function saveDefinition(slug, description) {
+      api("/planning/engines/" + encodeURIComponent(slug) + "/definition", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: description }),
+      }).then(function () { say("Definition saved."); load(); }).catch(function (x) { say(x.message, true); });
+    }
+    function saveFocus(e) {
+      e.preventDefault();
+      api("/planning/focus", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engine: focus.engine, notes: focus.notes }),
+      }).then(function () { say("Seasonal focus saved."); load(); }).catch(function (x) { say(x.message, true); });
+    }
+    if (!data) {
+      return h("div", { className: "space-y-3" },
+        h("h2", { className: "text-lg font-semibold" }, "Planning"),
+        err ? h(Notice, { text: msg, error: true }) : h("p", { className: "text-sm text-muted-foreground" }, "Loading…"));
+    }
+    const engines = data.engines || [];
+    const present = engines.filter(function (row) { return row.present; });
+    const mix = data.note_mix || {};
+    const week = (mix.week && mix.week.engines) || {};
+    const quarter = (mix.quarter && mix.quarter.engines) || {};
+    const projects = data.projects_by_engine || {};
+    const lowest = data.lowest;
+    function mixCount(bucket, slug) {
+      const row = bucket[slug] || {};
+      return (row.documents || 0) + " notes · " + (row.items || 0) + " items";
+    }
+    return h("div", { className: "space-y-4" },
+      h("div", null,
+        h("h2", { className: "text-lg font-semibold" }, "Planning"),
+        h("p", { className: "text-sm text-muted-foreground" },
+          "Projects and systems still in your head, then the Life Engine audit. Metis does not invent a score. " +
+          (data.quarter ? "Quarter " + data.quarter + ". " : "") +
+          "A routine checklist waits for a later slice; promotion creates a project with DRIVE fields empty.")),
+      h("div", { className: "rounded-lg border p-4 space-y-3" },
+        h("div", { className: "text-sm font-medium" }, "Stuck in my head"),
+        (data.seeds || []).length ? h("div", { className: "space-y-1" }, (data.seeds || []).map(function (row) {
+          return h("div", { key: row.id, className: "flex items-center justify-between gap-2 rounded-md border p-2" },
+            h("div", { className: "min-w-0" },
+              h("div", { className: "text-sm" }, row.title, h("span", { className: "text-xs text-muted-foreground" }, " · " + (row.engine || ""))),
+              row.note ? h("div", { className: "text-xs text-muted-foreground" }, row.note) : null),
+            h("div", { className: "flex gap-1 shrink-0" },
+              h("button", { className: primaryCls, type: "button", onClick: function () { promote(row.id); } }, "Promote to project"),
+              h("button", { className: btnCls, type: "button", onClick: function () { discard(row.id); } }, "Discard")));
+        })) : h("p", { className: "text-xs text-muted-foreground" }, "Nothing parked here."),
+        h("form", { onSubmit: addSeed, className: "metis-fields", style: { alignItems: "end" } },
+          h(Field, { label: "Title" }, h("input", { className: inputCls, value: seed.title, placeholder: "A project or system",
+            onChange: function (e) { setSeed(Object.assign({}, seed, { title: e.target.value })); } })),
+          h(Field, { label: "Note" }, h("input", { className: inputCls, value: seed.note,
+            onChange: function (e) { setSeed(Object.assign({}, seed, { note: e.target.value })); } })),
+          h(Field, { label: "Engine" }, h("select", { className: inputCls, value: seed.engine,
+            onChange: function (e) { setSeed(Object.assign({}, seed, { engine: e.target.value })); } },
+            h("option", { value: "" }, "Required"),
+            present.map(function (row) { return h("option", { key: row.slug, value: row.slug }, row.name); }))),
+          h("button", { className: primaryCls, type: "submit" }, "Add"))),
+      h("div", { className: "rounded-lg border p-4 space-y-3" },
+        h("div", { className: "text-sm font-medium" }, "Life Engine audit"),
+        h("p", { className: "text-xs text-muted-foreground" },
+          lowest
+            ? "Lowest recorded score is " + lowest.score + " (" + lowest.engines.join(", ") + "). That is the engine to inspect — Meer calls a weak engine multiplying by zero. Only scores you enter are shown."
+            : "No scores yet. The first quarterly audit starts from a blank history."),
+        engines.map(function (row) {
+          return h("form", { key: row.slug, className: "rounded-md border p-2 space-y-2",
+            onSubmit: function (e) {
+              e.preventDefault();
+              const form = e.target;
+              if (!row.present) { say("That engine is not in Metis yet.", true); return; }
+              saveDefinition(row.slug, form.definition.value);
+              if (form.score.value) saveScore(row.slug, form.score.value, form.notes.value);
+            } },
+            h("div", { className: "text-sm font-medium" }, row.name, h("span", { className: "text-xs text-muted-foreground" }, " · " + row.slug)),
+            h("div", { className: "text-xs text-muted-foreground" },
+              "This week " + mixCount(week, row.slug) + " · this quarter " + mixCount(quarter, row.slug) +
+              (row.latest_score ? " · latest " + row.latest_score.score + " on " + row.latest_score.scored_on : " · no score yet")),
+            row.present ? h("input", { className: inputCls, name: "definition", defaultValue: row.description || "", placeholder: "10/10 looks like…" }) : h("p", { className: "text-xs text-muted-foreground" }, "Not created yet."),
+            row.present ? h("div", { className: "flex gap-2" },
+              h("input", { className: inputCls, name: "score", type: "number", min: "1", max: "10", placeholder: "1–10", style: { maxWidth: "6rem" } }),
+              h("input", { className: inputCls, name: "notes", placeholder: "Ripple / surplus", defaultValue: "" }),
+              h("button", { className: primaryCls, type: "submit" }, "Save")) : null);
+        })),
+      h("div", { className: "rounded-lg border p-4 space-y-3" },
+        h("div", { className: "text-sm font-medium" }, "Seasonal focus"),
+        h("p", { className: "text-xs text-muted-foreground" }, "One engine for this quarter. Editable anytime. It does not hide the others."),
+        h("form", { onSubmit: saveFocus, className: "metis-fields", style: { alignItems: "end" } },
+          h(Field, { label: "Engine" }, h("select", { className: inputCls, value: focus.engine,
+            onChange: function (e) { setFocus(Object.assign({}, focus, { engine: e.target.value })); } },
+            h("option", { value: "" }, "Choose"),
+            present.map(function (row) { return h("option", { key: row.slug, value: row.slug }, row.name); }))),
+          h(Field, { label: "Notes" }, h("input", { className: inputCls, value: focus.notes,
+            onChange: function (e) { setFocus(Object.assign({}, focus, { notes: e.target.value })); } })),
+          h("button", { className: primaryCls, type: "submit" }, "Save focus"))),
+      h("div", { className: "rounded-lg border p-4 space-y-2" },
+        h("div", { className: "text-sm font-medium" }, "DRIVE projects by engine"),
+        Object.keys(projects).length ? Object.keys(projects).map(function (slug) {
+          return h("div", { key: slug },
+            h("div", { className: "text-xs font-medium" }, slug),
+            projects[slug].map(function (project) {
+              return h("div", { key: project.id, className: "text-sm" }, project.title,
+                h("span", { className: "text-xs text-muted-foreground" },
+                  " · " + project.status + (project.target_date ? " · " + project.target_date : "") +
+                  (project.desired_outcome ? "" : " · outcome empty")));
+            }));
+        }) : h("p", { className: "text-xs text-muted-foreground" }, "No current projects.")),
+      h(Notice, { text: msg, error: err }));
+  }
+
   // ---------------------------------------------------------------- Admin
   function Admin() {
     const [areas, setAreas] = React.useState([]);
     const [engineRows, setEngineRows] = React.useState([]);
     const [projects, setProjects] = React.useState([]);
     const [tasks, setTasks] = React.useState([]);
-    const [queueForm, setQueueForm] = React.useState({ name: "", parent: "", description: "", work: false });
+    const [engineForm, setEngineForm] = React.useState({ slug: "", description: "" });
+    const [areaForm, setAreaForm] = React.useState({ name: "", parent: "", description: "", work: false });
     const [editQueue, setEditQueue] = React.useState(null);
     const [proj, setProj] = React.useState({ title: "", area: "" });
     const [dep, setDep] = React.useState({ task: "", on: "" });
@@ -2671,13 +2817,28 @@
     React.useEffect(load, []);
     function say(m, isErr) { setMsg(m); setErr(!!isErr); }
 
-    function addQueue(e) {
+    const LIFE_ENGINES = [
+      ["physical-health", "Physical Health"], ["emotions", "Emotions"], ["mind", "Mind"],
+      ["relationships", "Relationships"], ["career", "Career"], ["money", "Money"],
+      ["environment", "Environment"],
+    ];
+    function addEngine(e) {
+      e.preventDefault();
+      const chosen = LIFE_ENGINES.filter(function (row) { return row[0] === engineForm.slug; })[0];
+      if (!chosen) { say("Pick one of the seven Life Engines.", true); return; }
+      post("/areas", {
+        name: chosen[1], engine: engineForm.slug, description: engineForm.description, scope: "PERSONAL",
+      }).then(function () {
+        setEngineForm({ slug: "", description: "" }); say("Engine created."); load();
+      }).catch(function (x) { say(x.message, true); });
+    }
+    function addArea(e) {
       e.preventDefault();
       post("/areas", {
-        name: queueForm.name, parent_area_id: queueForm.parent || null, description: queueForm.description,
-        scope: !queueForm.parent && queueForm.work ? "WORK" : "PERSONAL",
+        name: areaForm.name, parent_area_id: areaForm.parent || null, description: areaForm.description,
+        scope: !areaForm.parent && areaForm.work ? "WORK" : "PERSONAL",
       }).then(function () {
-        setQueueForm({ name: "", parent: "", description: "", work: false }); say("Engine created."); load();
+        setAreaForm({ name: "", parent: "", description: "", work: false }); say("Legacy area created."); load();
       }).catch(function (x) { say(x.message, true); });
     }
     function saveQueue() {
@@ -2716,46 +2877,63 @@
     }
 
     const taskOpts = tasks.map(function (t) { return h("option", { key: t.id, value: t.id }, t.title); });
+    const legacyList = queues.filter(function (q) { return !(q.slug && String(q.slug).trim()); });
+    const missingEngines = LIFE_ENGINES.filter(function (row) {
+      return !engineRows.some(function (item) { return item.slug === row[0]; });
+    });
+    function queueRow(q) {
+      if (editQueue && editQueue.id === q.id) {
+        return h("div", { key: q.id, className: "rounded-md border p-2 space-y-2" },
+          h("input", { className: inputCls, value: editQueue.name,
+            onChange: function (e) { setEditQueue(Object.assign({}, editQueue, { name: e.target.value })); } }),
+          h("input", { className: inputCls, value: editQueue.description, placeholder: "What belongs here (guides triage)",
+            onChange: function (e) { setEditQueue(Object.assign({}, editQueue, { description: e.target.value })); } }),
+          h("div", { className: "flex gap-2" },
+            h("button", { className: primaryCls, type: "button", onClick: saveQueue }, "Save"),
+            h("button", { className: btnCls, type: "button", onClick: function () { setEditQueue(null); } }, "Cancel")));
+      }
+      return h("div", { key: q.id, className: "flex items-center justify-between gap-2 rounded-md border p-2" },
+        h("div", { className: "min-w-0" },
+          h("div", { className: "text-sm" }, q.path,
+            q.slug ? h("span", { className: "text-xs text-muted-foreground" }, " · " + q.slug) : h("span", { className: "metis-badge", style: { marginLeft: ".5rem" } }, "legacy area"),
+            q.scope === "WORK" ? h("span", { className: "metis-badge project", style: { marginLeft: ".5rem" } }, "work") : null,
+            h("span", { className: "text-xs text-muted-foreground" }, " · " + (q.open_tasks || 0) + " open")),
+          q.description ? h("div", { className: "text-xs text-muted-foreground" }, q.description) : null),
+        h("div", { className: "flex gap-1 shrink-0" },
+          h("button", { className: btnCls, type: "button",
+            onClick: function () { setEditQueue({ id: q.id, name: q.name, description: q.description || "" }); } }, "Edit"),
+          h("button", { className: btnCls, type: "button", onClick: function () { archiveQueue(q.id); } }, "Archive")));
+    }
     return h("div", { className: "grid md:grid-cols-2 gap-3" },
       h("div", { className: "rounded-lg border p-4 space-y-3 md:col-span-2" },
         h("div", { className: "text-sm font-medium" }, "Engines"),
         h("p", { className: "text-xs text-muted-foreground" },
-          "Every task can sit in one Life Engine. Sub-engines nest under a parent and take its scope; a task filed into a work engine becomes WORK. " +
-          "Triage reads each engine's description to decide where captures go. Rows without a slug are older areas still waiting on a proposal; new filing uses the engine list."),
-        queues.length ? h("div", { className: "space-y-1" }, queues.map(function (q) {
-          if (editQueue && editQueue.id === q.id) {
-            return h("div", { key: q.id, className: "rounded-md border p-2 space-y-2" },
-              h("input", { className: inputCls, value: editQueue.name,
-                onChange: function (e) { setEditQueue(Object.assign({}, editQueue, { name: e.target.value })); } }),
-              h("input", { className: inputCls, value: editQueue.description, placeholder: "What belongs here (guides triage)",
-                onChange: function (e) { setEditQueue(Object.assign({}, editQueue, { description: e.target.value })); } }),
-              h("div", { className: "flex gap-2" },
-                h("button", { className: primaryCls, type: "button", onClick: saveQueue }, "Save"),
-                h("button", { className: btnCls, type: "button", onClick: function () { setEditQueue(null); } }, "Cancel")));
-          }
-          return h("div", { key: q.id, className: "flex items-center justify-between gap-2 rounded-md border p-2" },
-            h("div", { className: "min-w-0" },
-              h("div", { className: "text-sm" }, q.path,
-                q.scope === "WORK" ? h("span", { className: "metis-badge project", style: { marginLeft: ".5rem" } }, "work") : null,
-                h("span", { className: "text-xs text-muted-foreground" }, " · " + (q.open_tasks || 0) + " open")),
-              q.description ? h("div", { className: "text-xs text-muted-foreground" }, q.description) : null),
-            h("div", { className: "flex gap-1 shrink-0" },
-              h("button", { className: btnCls, type: "button",
-                onClick: function () { setEditQueue({ id: q.id, name: q.name, description: q.description || "" }); } }, "Edit"),
-              h("button", { className: btnCls, type: "button", onClick: function () { archiveQueue(q.id); } }, "Archive")));
-        })) : h("p", { className: "text-xs text-muted-foreground" }, "No engines yet."),
-        h("form", { onSubmit: addQueue, className: "metis-fields", style: { alignItems: "end" } },
-          h(Field, { label: "New engine" }, h("input", { className: inputCls, value: queueForm.name, placeholder: "Name",
-            onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { name: e.target.value })); } })),
-          h(Field, { label: "Inside" }, h(QueueSelect, { queues: engineChoices, value: queueForm.parent, emptyLabel: "Top level",
-            onChange: function (v) { setQueueForm(Object.assign({}, queueForm, { parent: v })); } })),
-          h(Field, { label: "Description (guides triage)" }, h("input", { className: inputCls, value: queueForm.description,
-            onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { description: e.target.value })); } })),
+          "A Life Engine has one of the seven slugs. Add engine creates that row. A legacy area has no slug and does not appear in engine pickers."),
+        engineChoices.length ? h("div", { className: "space-y-1" }, engineChoices.map(queueRow)) : h("p", { className: "text-xs text-muted-foreground" }, "No engines yet. Add one below, or run life_engines apply."),
+        missingEngines.length ? h("form", { onSubmit: addEngine, className: "metis-fields", style: { alignItems: "end" } },
+          h(Field, { label: "New engine" }, h("select", { className: inputCls, value: engineForm.slug,
+            onChange: function (e) { setEngineForm(Object.assign({}, engineForm, { slug: e.target.value })); } },
+            h("option", { value: "" }, "Choose an engine"),
+            missingEngines.map(function (row) { return h("option", { key: row[0], value: row[0] }, row[1]); }))),
+          h(Field, { label: "10/10 definition" }, h("input", { className: inputCls, value: engineForm.description,
+            onChange: function (e) { setEngineForm(Object.assign({}, engineForm, { description: e.target.value })); } })),
+          h("button", { className: primaryCls, type: "submit" }, "Add engine")) : h("p", { className: "text-xs text-muted-foreground" }, "All seven Life Engines exist."),
+        h("div", { className: "text-sm font-medium" }, "Legacy areas"),
+        h("p", { className: "text-xs text-muted-foreground" },
+          "This is not a Life Engine. Use it only for an older area that is still waiting on a proposal."),
+        legacyList.length ? h("div", { className: "space-y-1" }, legacyList.map(queueRow)) : h("p", { className: "text-xs text-muted-foreground" }, "No legacy areas."),
+        h("form", { onSubmit: addArea, className: "metis-fields", style: { alignItems: "end" } },
+          h(Field, { label: "Legacy area" }, h("input", { className: inputCls, value: areaForm.name, placeholder: "Name",
+            onChange: function (e) { setAreaForm(Object.assign({}, areaForm, { name: e.target.value })); } })),
+          h(Field, { label: "Inside" }, h(QueueSelect, { queues: queues, value: areaForm.parent, emptyLabel: "Top level",
+            onChange: function (v) { setAreaForm(Object.assign({}, areaForm, { parent: v })); } })),
+          h(Field, { label: "Description" }, h("input", { className: inputCls, value: areaForm.description,
+            onChange: function (e) { setAreaForm(Object.assign({}, areaForm, { description: e.target.value })); } })),
           h("div", { className: "flex items-center gap-3" },
-            queueForm.parent ? null : h("label", { className: "flex items-center gap-1 text-sm" },
-              h("input", { type: "checkbox", checked: queueForm.work,
-                onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { work: e.target.checked })); } }), "Work"),
-            h("button", { className: primaryCls, type: "submit" }, "Add engine")))),
+            areaForm.parent ? null : h("label", { className: "flex items-center gap-1 text-sm" },
+              h("input", { type: "checkbox", checked: areaForm.work,
+                onChange: function (e) { setAreaForm(Object.assign({}, areaForm, { work: e.target.checked })); } }), "Work"),
+            h("button", { className: primaryCls, type: "submit" }, "Add area")))),
       h("div", { className: "rounded-lg border p-4 space-y-2" },
         h("div", { className: "text-sm font-medium" }, "New project"),
         h("form", { onSubmit: addProject, className: "space-y-2" },
@@ -3479,6 +3657,7 @@
     }
     React.useEffect(loadCounts, []);
     const tabs = [["daily", "Daily"], ["today", "Today"], ["tasks", "Tasks"], ["review", "Review" + (pending ? " (" + pending + ")" : "")],
+                  ["planning", "Planning"],
                   ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
     return h("div", { className: "space-y-4 metis-root" },
       h("div", null,
@@ -3492,6 +3671,7 @@
       view === "today" ? h(Today, { key: "t" + nonce, onChanged: function () { setNonce(nonce + 1); } }) : null,
       view === "tasks" ? h(Tasks, { key: "k" + nonce }) : null,
       view === "review" ? h(Review, { onCounts: loadCounts }) : null,
+      view === "planning" ? h(Planning, null) : null,
       view === "memories" ? h(Memories, null) : null,
       view === "about" ? h(About, null) : null,
       view === "people" ? h(People, { key: "p" + nonce, onOpenMap: function (node) { setMapCenter(node); setView("map"); } }) : null,
