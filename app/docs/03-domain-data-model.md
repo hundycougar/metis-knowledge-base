@@ -33,25 +33,42 @@ Do not infer that SHARED means publicly shareable. It means the entity crosses t
 
 Future provider-policy rules may use scope.
 
-## Area
+## Area (Life Engine)
 
-An Area is an ongoing responsibility.
+Life Engines replace Areas. The `areas` table is reused. After the operator applies the Foundation migration, the active rows are the seven engines. `area_id` on projects, tasks, and knowledge documents is the primary engine. Entity scope (`PERSONAL` / `WORK` / `SHARED`) is unchanged and is not an engine.
 
-Examples:
+| Engine | Slug |
+|---|---|
+| Physical Health | `physical-health` |
+| Emotions | `emotions` |
+| Mind | `mind` |
+| Relationships | `relationships` |
+| Career | `career` |
+| Money | `money` |
+| Environment | `environment` |
 
-- Work
-- Personal
-- Home
-- Learning
-- Finances
+`areas.name` is the label. `areas.slug` is the stable id and the mirrored knowledge tag. `areas.description` stays free for a later 10/10 definition. The structured `area_id` wins if a mirrored tag drifts.
+
+Old Area rows are archived, not deleted, and only after their links have moved. The ledger is `area_migrations` (`PROPOSED`, `ACCEPTED`, `AUTO`, plus `REJECTED` and `REVERSED` so a proposal can be declined and a run can be undone without deleting the audit trail). High-confidence links (Work and Professional → Career, Learning → Mind) and the four live projects (AI Engineering Sprint → Mind; Arkansas – ARIES, CCA, and WA HBE → Career) move only when an operator runs:
+
+```bash
+python -m personal_assistant_api.life_engines apply
+python -m personal_assistant_api.life_engines reverse --run-id <id>
+```
+
+Alembic `0038_life_engines` adds the columns and the ledger. It does not move live rows. Do not run `apply` as part of deploy.
+
+Ambiguous areas (AI & tech, Fun, Media to consume, Personal) stay put until James accepts an engine in the Review tab. Unassigned items are not proposed by this step.
 
 Fields:
 
 - entity ID
 - name
+- slug
 - description
 - status
 - sort order
+- parent area (sub-queues that are not one of the seven are left for a later decision)
 
 ## Project
 

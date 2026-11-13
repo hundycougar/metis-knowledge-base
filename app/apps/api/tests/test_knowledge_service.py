@@ -44,9 +44,15 @@ class RecordingKnowledgeRepository(CoreRepository):
         self.index_query: tuple[int, int] | None = None
 
     def list_documents(
-        self, offset: int, limit: int, document_type: str | None = None
+        self,
+        offset: int,
+        limit: int,
+        document_type: str | None = None,
+        *,
+        filters: object = None,
     ) -> list[dict[str, object]]:
         self.index_query = (offset, limit)
+        self.last_filters = filters
         return deepcopy(self.document_index)
 
     def get(self, table: Table, identifier: UUID) -> dict[str, object] | None:
@@ -75,8 +81,11 @@ class RecordingKnowledgeRepository(CoreRepository):
         for chunk in chunks:
             self.insert(type("Table", (), {"name": "knowledge_chunks"})(), chunk)  # type: ignore[arg-type]
 
-    def lexical_search(self, query: str, limit: int) -> list[dict[str, object]]:
+    def lexical_search(
+        self, query: str, limit: int, *, filters: object = None
+    ) -> list[dict[str, object]]:
         assert query == "PostgreSQL"
+        self.last_filters = filters
         return deepcopy(self.lexical_results[:limit])
 
     def list_document_chunks(self, document_id: UUID) -> list[dict[str, object]]:
@@ -97,7 +106,7 @@ class RecordingKnowledgeRepository(CoreRepository):
         return [UUID(int=1)]
 
     def semantic_search(
-        self, embedding: list[float], model: str, limit: int
+        self, embedding: list[float], model: str, limit: int, *, filters: object = None
     ) -> list[dict[str, object]]:
         assert embedding == [0.25] * 1536
         assert model == "text-embedding-3-small:ctx1"
@@ -579,7 +588,9 @@ def test_hybrid_search_adds_documents_found_through_entity_aliases() -> None:
     repository.semantic_results = []
     seen: list[list[str]] = []
 
-    def alias_search(keys: list[str], limit: int) -> list[dict[str, object]]:
+    def alias_search(
+        keys: list[str], limit: int, *, filters: object = None
+    ) -> list[dict[str, object]]:
         seen.append(keys)
         return [
             {

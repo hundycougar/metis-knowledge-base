@@ -6,16 +6,18 @@ import logging
 import os
 import re
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Callable, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import Column, ForeignKey, Integer, Text, delete, text
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, Text, delete, text
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.schema import Table
 
 from personal_assistant_api.core import (
+    ENGINE_SLUGS,
     JSON,
     UUID_TYPE,
     AuditActor,
@@ -24,6 +26,7 @@ from personal_assistant_api.core import (
     NotFoundError,
     Scope,
     ValidationError,
+    areas,
     entities,
     metadata,
     source_items,
@@ -49,6 +52,11 @@ knowledge_documents = Table(
     Column("content_text", Text, nullable=False),
     Column("summary", Text),
     Column("source_item_id", UUID_TYPE, ForeignKey("source_items.id")),
+    Column("area_id", UUID_TYPE, ForeignKey("areas.id")),
+    Column("takeaway", Text),
+    Column("takeaway_at", DateTime(timezone=True)),
+    Column("vetted_at", DateTime(timezone=True)),
+    Column("vetted_by", Text),
     Column("author", Text),
     Column("content_hash", Text, nullable=False),
     Column("language", Text, nullable=False),
@@ -190,6 +198,44 @@ def _build_snippet(text_value: str, terms: list[str]) -> dict[str, object]:
 
 
 OPEN_SURFACES = ("dashboard", "mcp", "portal")
+_TAKEAWAY_LIMIT = 500
+
+
+@dataclass(frozen=True)
+class DocumentFilters:
+    """Optional knowledge list/search limits. ``area_id`` is the resolved engine."""
+
+    tag: str | None = None
+    area_id: UUID | None = None
+    vetted: bool | None = None
+
+
+def document_filter_clause(filters: DocumentFilters | None) -> tuple[str, dict[str, object]]:
+    """SQL fragment for ``kd`` plus bound parameters. Empty when nothing is requested.
+
+    ``tag`` matches any tag, including the mirrored engine slug. ``area_id`` is the
+    canonical engine. ``vetted`` reads ``vetted_at`` and does not change the default
+    (no value means every document).
+    """
+    if filters is None:
+        return "", {}
+    parts: list[str] = []
+    params: dict[str, object] = {}
+    if filters.tag:
+        parts.append(
+            "AND EXISTS (SELECT 1 FROM entity_tags AS et "
+            "JOIN tags AS g ON g.id = et.tag_id "
+            "WHERE et.entity_id = kd.id AND lower(g.name) = :filter_tag)"
+        )
+        params["filter_tag"] = filters.tag
+    if filters.area_id is not None:
+        parts.append("AND kd.area_id = :filter_area_id")
+        params["filter_area_id"] = filters.area_id
+    if filters.vetted is True:
+        parts.append("AND kd.vetted_at IS NOT NULL")
+    elif filters.vetted is False:
+        parts.append("AND kd.vetted_at IS NULL")
+    return "\n".join(parts), params
 
 
 class KnowledgeRepository(CoreRepository):
@@ -300,16 +346,23 @@ class KnowledgeRepository(CoreRepository):
         )
 
     def list_documents(
-        self, offset: int, limit: int, document_type: str | None = None
+        self,
+        offset: int,
+        limit: int,
+        document_type: str | None = None,
+        *,
+        filters: DocumentFilters | None = None,
     ) -> list[dict[str, object]]:
         """Return newest-first document identity for the index, never the document body.
 
         ABOUT answers stay out of this list unless ``document_type`` is ABOUT. Search does not
-        use this filter.
+        use this filter. ``filters`` further limits by tag, engine (``area_id``), and vetted.
         """
+        clause, params = document_filter_clause(filters)
         statement = text(
             """
-            SELECT kd.id, kd.title, kd.document_type, e.updated_at,
+            SELECT kd.id, kd.title, kd.document_type, kd.area_id, kd.takeaway,
+                   kd.vetted_at, e.updated_at,
                    COALESCE((
                        SELECT json_agg(g.name ORDER BY g.name)
                        FROM entity_tags AS et
@@ -321,6 +374,9 @@ class KnowledgeRepository(CoreRepository):
             WHERE e.archived_at IS NULL
               AND (CAST(:document_type AS text) IS NULL OR kd.document_type = :document_type)
               AND (CAST(:document_type AS text) IS NOT NULL OR kd.document_type <> 'ABOUT')
+            """
+            + clause
+            + """
             ORDER BY e.updated_at DESC, kd.id
             OFFSET :offset
             LIMIT :limit
@@ -330,13 +386,32 @@ class KnowledgeRepository(CoreRepository):
             dict(row)
             for row in self.session.execute(
                 statement,
-                {"offset": offset, "limit": limit, "document_type": document_type},
+                {
+                    "offset": offset,
+                    "limit": limit,
+                    "document_type": document_type,
+                    **params,
+                },
             ).mappings()
         ]
 
-    def lexical_search(self, query: str, limit: int) -> list[dict[str, object]]:
+    def knowledge_item_ids(self, document_id: UUID) -> list[UUID]:
+        """Items extracted from one document. Used when an engine tag is inherited."""
+        return list(
+            self.session.execute(
+                text(
+                    "SELECT id FROM knowledge_items WHERE source_entity_id = :document_id"
+                ),
+                {"document_id": document_id},
+            ).scalars()
+        )
+
+    def lexical_search(
+        self, query: str, limit: int, *, filters: DocumentFilters | None = None
+    ) -> list[dict[str, object]]:
         # Match ANY query term (OR) and rank each chunk by its own length-normalized ts_rank:
         # AND-matching and document-level ranking scored 7% hit@5 on the eval set, this 67%.
+        clause, params = document_filter_clause(filters)
         statement = text(
             """
             WITH q AS (
@@ -360,6 +435,7 @@ class KnowledgeRepository(CoreRepository):
             WHERE e.archived_at IS NULL
               AND to_tsvector('english', kc.content) @@ q.terms
             """
+            + clause
             + _USEFUL_CHUNK_FILTER
             + """
             ORDER BY score DESC, kd.id, kc.chunk_index
@@ -368,12 +444,20 @@ class KnowledgeRepository(CoreRepository):
         )
         return [
             dict(row)
-            for row in self.session.execute(statement, {"query": query, "limit": limit}).mappings()
+            for row in self.session.execute(
+                statement, {"query": query, "limit": limit, **params}
+            ).mappings()
         ]
 
     def semantic_search(
-        self, embedding: list[float], model: str, limit: int
+        self,
+        embedding: list[float],
+        model: str,
+        limit: int,
+        *,
+        filters: DocumentFilters | None = None,
     ) -> list[dict[str, object]]:
+        clause, params = document_filter_clause(filters)
         statement = text(
             """
             SELECT kd.id AS document_id,
@@ -394,6 +478,7 @@ class KnowledgeRepository(CoreRepository):
             WHERE e.archived_at IS NULL
               AND ce.model = :model
             """
+            + clause
             + _USEFUL_CHUNK_FILTER
             + """
             ORDER BY ce.embedding <=> CAST(:embedding AS vector), kd.id, kc.chunk_index
@@ -406,11 +491,18 @@ class KnowledgeRepository(CoreRepository):
             dict(row)
             for row in self.session.execute(
                 statement,
-                {"embedding": _vector_literal(embedding), "model": model, "limit": limit},
+                {
+                    "embedding": _vector_literal(embedding),
+                    "model": model,
+                    "limit": limit,
+                    **params,
+                },
             ).mappings()
         ]
 
-    def alias_search(self, keys: list[str], limit: int) -> list[dict[str, object]]:
+    def alias_search(
+        self, keys: list[str], limit: int, *, filters: DocumentFilters | None = None
+    ) -> list[dict[str, object]]:
         """Documents that mention a different spelling of an entity named in the query.
 
         ``keys`` are normalized query phrases. Each matching concept is resolved to its
@@ -421,6 +513,7 @@ class KnowledgeRepository(CoreRepository):
         """
         if not keys:
             return []
+        clause, params = document_filter_clause(filters)
         statement = text(
             """
             WITH matched AS (
@@ -463,6 +556,10 @@ class KnowledgeRepository(CoreRepository):
                  AND coalesce(r.confidence, 1) >= 0.7
                 JOIN entities AS d ON d.id = r.from_entity_id AND d.archived_at IS NULL
                 JOIN knowledge_documents AS kd ON kd.id = r.from_entity_id
+                WHERE TRUE
+                """
+            + clause
+            + """
                 GROUP BY r.from_entity_id
                 ORDER BY clusters DESC, day DESC NULLS LAST
                 LIMIT :limit
@@ -500,7 +597,7 @@ class KnowledgeRepository(CoreRepository):
                 rows = [
                     {**dict(row), "score": 1.0}
                     for row in self.session.execute(
-                        statement, {"keys": keys, "limit": limit}
+                        statement, {"keys": keys, "limit": limit, **params}
                     ).mappings()
                 ]
         except Exception:  # noqa: BLE001 - alias expansion is optional
@@ -592,10 +689,37 @@ class KnowledgeService(CoreService):
         self.repository.record_open(document_id, surface)
 
     def list_documents(
-        self, offset: int = 0, limit: int = 100, *, document_type: str | None = None
+        self,
+        offset: int = 0,
+        limit: int = 100,
+        *,
+        document_type: str | None = None,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
     ) -> dict[str, object]:
         """Return a bounded newest-first document index without carrying document bodies."""
-        return {"results": self.repository.list_documents(offset, limit, document_type)}
+        filters = self.document_filters(tag=tag, engine=engine, vetted=vetted)
+        return {
+            "results": self.repository.list_documents(
+                offset, limit, document_type, filters=filters
+            )
+        }
+
+    def document_filters(
+        self, *, tag: str | None = None, engine: str | None = None, vetted: bool | None = None
+    ) -> DocumentFilters:
+        """Resolve list/search filters. A blank tag or engine means no filter."""
+        normalized_tag = tag.strip().casefold() if isinstance(tag, str) and tag.strip() else None
+        normalized_engine = engine.strip() if isinstance(engine, str) and engine.strip() else None
+        if vetted is not None and not isinstance(vetted, bool):
+            raise ValidationError("vetted must be true or false")
+        area_id = (
+            self.resolve_area_reference(None, normalized_engine)
+            if normalized_engine is not None
+            else None
+        )
+        return DocumentFilters(tag=normalized_tag, area_id=area_id, vetted=vetted)
 
     def update_document(
         self, document_id: UUID, changes: dict[str, object], reason: str | None = None
@@ -608,12 +732,56 @@ class KnowledgeService(CoreService):
         document = self.get_document(document_id)
         if not changes:
             raise ValidationError("At least one knowledge document change is required")
-        unexpected = set(changes) - {"title", "content_markdown"}
+        editable = {"title", "content_markdown", "takeaway", "vetted", "area_id", "engine"}
+        unexpected = set(changes) - editable
         if unexpected:
             raise ValidationError(
                 f"Knowledge document fields not editable: {', '.join(sorted(unexpected))}"
             )
-        values = dict(changes)
+        values = {key: changes[key] for key in ("title", "content_markdown") if key in changes}
+        if "takeaway" in changes:
+            raw_takeaway = changes["takeaway"]
+            if raw_takeaway is None or (
+                isinstance(raw_takeaway, str) and not raw_takeaway.strip()
+            ):
+                values["takeaway"] = None
+                values["takeaway_at"] = None
+                values["vetted_at"] = None
+                values["vetted_by"] = None
+            elif isinstance(raw_takeaway, str):
+                takeaway = raw_takeaway.strip()
+                if len(takeaway) > _TAKEAWAY_LIMIT:
+                    raise ValidationError(
+                        f"takeaway must be {_TAKEAWAY_LIMIT} characters or fewer"
+                    )
+                values["takeaway"] = takeaway
+                values["takeaway_at"] = datetime.now(UTC)
+            else:
+                raise ValidationError("takeaway must be text")
+        if "vetted" in changes:
+            vetted = changes["vetted"]
+            if not isinstance(vetted, bool):
+                raise ValidationError("vetted must be true or false")
+            current_takeaway = (
+                values["takeaway"] if "takeaway" in values else document.get("takeaway")
+            )
+            if vetted:
+                if not current_takeaway:
+                    raise ValidationError(
+                        "A vetted document needs a takeaway in your own words"
+                    )
+                values["vetted_at"] = datetime.now(UTC)
+                values["vetted_by"] = f"{self.actor.actor_type}/{self.actor.actor_id or ''}"
+            else:
+                values["vetted_at"] = None
+                values["vetted_by"] = None
+        if "engine" in changes or "area_id" in changes:
+            area_value = changes.get("area_id") if "area_id" in changes else None
+            engine_value = changes.get("engine") if "engine" in changes else None
+            values["area_id"] = self.resolve_area_reference(
+                cast(UUID | str | None, area_value),
+                cast(str | None, engine_value),
+            )
         if "content_markdown" in values:
             content_markdown = values["content_markdown"]
             if not isinstance(content_markdown, str) or not content_markdown.strip():
@@ -627,9 +795,57 @@ class KnowledgeService(CoreService):
                 self._chunk_values(document_id, chunk_markdown(str(values["content_markdown"]))),
             )
         self._touch_entity(document_id)
+        if "area_id" in values:
+            self.mirror_document_engine(document_id)
         updated = self.get_document(document_id)
         self._audit(document_id, "knowledge_document.updated", updated, document, reason)
         return updated
+
+    def set_entity_tags(self, entity_id: UUID, names: list[str]) -> list[str]:
+        """Replace tags, then repair a document's engine tag so ``area_id`` wins."""
+        applied = super().set_entity_tags(entity_id, names)
+        document = self.repository.get(knowledge_documents, entity_id)
+        if not document:
+            return applied
+        slug = self._engine_slug(document.get("area_id"))
+        cleaned = [tag for tag in applied if tag not in ENGINE_SLUGS]
+        if slug:
+            cleaned.append(slug)
+        if cleaned == applied:
+            return applied
+        return super().set_entity_tags(entity_id, cleaned)
+
+    def mirror_document_engine(self, document_id: UUID) -> list[str]:
+        """Make the protected engine tag match ``area_id``, and let items inherit it.
+
+        An item that already carries a different engine slug is left alone.
+        """
+        document = self.get_document(document_id)
+        slug = self._engine_slug(document.get("area_id"))
+        current = self.tags_for_entity(document_id)
+        kept = [tag for tag in current if tag not in ENGINE_SLUGS]
+        if slug:
+            kept.append(slug)
+        if sorted(kept) != sorted(current):
+            self.set_entity_tags(document_id, kept)
+        if slug:
+            finder = getattr(self.repository, "knowledge_item_ids", None)
+            if callable(finder):
+                for item_id in finder(document_id):
+                    item_tags = self.tags_for_entity(item_id)
+                    if any(tag in ENGINE_SLUGS for tag in item_tags):
+                        continue
+                    self.set_entity_tags(item_id, [*item_tags, slug])
+        return self.tags_for_entity(document_id)
+
+    def _engine_slug(self, area_id: object) -> str | None:
+        if not isinstance(area_id, UUID):
+            return None
+        area = self.repository.get(areas, area_id)
+        slug = None if area is None else area.get("slug")
+        if slug in ENGINE_SLUGS:
+            return str(slug)
+        return None
 
     def merge_metadata(self, document_id: UUID, values: dict[str, object]) -> None:
         """Merge keys into a document's metadata (derived bookkeeping, not canonical content)."""
@@ -769,17 +985,22 @@ class KnowledgeService(CoreService):
             for chunk in chunks
         ]
 
-    def search_lexical(self, query: str, limit: int = 20) -> dict[str, object]:
+    def search_lexical(
+        self, query: str, limit: int = 20, *, filters: DocumentFilters | None = None
+    ) -> dict[str, object]:
         self._validate_query(query)
         return {
             "query": query,
             "mode": "lexical",
             "results": [
-                self._search_result(row) for row in self.repository.lexical_search(query, limit)
+                self._search_result(row)
+                for row in self.repository.lexical_search(query, limit, filters=filters)
             ],
         }
 
-    def search_semantic(self, query: str, limit: int = 20) -> dict[str, object]:
+    def search_semantic(
+        self, query: str, limit: int = 20, *, filters: DocumentFilters | None = None
+    ) -> dict[str, object]:
         self._validate_query(query)
         provider = self.embedding_provider_factory()
         return {
@@ -788,23 +1009,35 @@ class KnowledgeService(CoreService):
             "results": [
                 self._search_result(row)
                 for row in self.repository.semantic_search(
-                    provider.embed(query), embedding_key(provider.model), limit
+                    provider.embed(query),
+                    embedding_key(provider.model),
+                    limit,
+                    filters=filters,
                 )
             ],
         }
 
     def search_hybrid(
-        self, query: str, limit: int = 20, *, rerank: bool = True
+        self,
+        query: str,
+        limit: int = 20,
+        *,
+        rerank: bool = True,
+        filters: DocumentFilters | None = None,
     ) -> dict[str, object]:
         """RRF-fused lexical + semantic results, optionally reranked by a model."""
         depth = max(limit, RERANK_CANDIDATES)
         ranked: dict[str, list[dict[str, object]]] = {
-            "lexical": cast(list[dict[str, object]], self.search_lexical(query, depth)["results"]),
+            "lexical": cast(
+                list[dict[str, object]],
+                self.search_lexical(query, depth, filters=filters)["results"],
+            ),
             "semantic": cast(
-                list[dict[str, object]], self.search_semantic(query, depth)["results"]
+                list[dict[str, object]],
+                self.search_semantic(query, depth, filters=filters)["results"],
             ),
         }
-        aliased = self.search_aliases(query, ALIAS_CANDIDATES)
+        aliased = self.search_aliases(query, ALIAS_CANDIDATES, filters=filters)
         if aliased:
             ranked["alias"] = aliased
         fused = fuse_rrf(ranked)
@@ -812,7 +1045,13 @@ class KnowledgeService(CoreService):
             fused = self.rerank(query, fused[:RERANK_CANDIDATES]) + fused[RERANK_CANDIDATES:]
         return {"query": query, "mode": "hybrid", "results": fused[:limit]}
 
-    def search_aliases(self, query: str, limit: int = ALIAS_CANDIDATES) -> list[dict[str, object]]:
+    def search_aliases(
+        self,
+        query: str,
+        limit: int = ALIAS_CANDIDATES,
+        *,
+        filters: DocumentFilters | None = None,
+    ) -> list[dict[str, object]]:
         """KG Phase 2: passages that name an entity from the query by another of its aliases
         ("Covered CA" -> notes that only say "Covered California"). Empty when the repository
         has no alias support or nothing in the query is a linked entity."""
@@ -823,7 +1062,7 @@ class KnowledgeService(CoreService):
         if not keys:
             return []
         results = []
-        for row in cast(list[dict[str, object]], search(keys, limit)):
+        for row in cast(list[dict[str, object]], search(keys, limit, filters=filters)):
             result = self._search_result(row)
             result["via_alias"] = sorted(cast(list[str], row.get("via_alias") or []))[:4]
             results.append(result)
@@ -859,7 +1098,16 @@ class KnowledgeService(CoreService):
         # Unmentioned passages keep their fused order after the ranked ones.
         return ordered + [r for n, r in enumerate(results) if n not in seen]
 
-    def search_documents(self, query: str, mode: str, limit: int = 20) -> dict[str, object]:
+    def search_documents(
+        self,
+        query: str,
+        mode: str,
+        limit: int = 20,
+        *,
+        tag: str | None = None,
+        engine: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
         """Group chunk hits into one entry per article for reading interfaces.
 
         Chunk-level ordering is preserved exactly; this layer only collapses and excerpts, so
@@ -867,7 +1115,8 @@ class KnowledgeService(CoreService):
         """
         if mode not in {"lexical", "semantic", "hybrid"}:
             raise ValidationError("mode must be lexical, semantic, or hybrid")
-        candidates = self._labelled_candidates(query, mode, min(limit * 4, 100))
+        filters = self.document_filters(tag=tag, engine=engine, vetted=vetted)
+        candidates = self._labelled_candidates(query, mode, min(limit * 4, 100), filters)
         terms = _query_terms(query)
         documents: dict[object, dict[str, object]] = {}
         for candidate in candidates:
@@ -898,20 +1147,35 @@ class KnowledgeService(CoreService):
                 )
         return {"query": query, "mode": mode, "results": list(documents.values())}
 
-    def _labelled_candidates(self, query: str, mode: str, limit: int) -> list[dict[str, object]]:
+    def _labelled_candidates(
+        self,
+        query: str,
+        mode: str,
+        limit: int,
+        filters: DocumentFilters | None = None,
+    ) -> list[dict[str, object]]:
         """Return chunk hits tagged with the retrieval method that produced them."""
         candidates: list[dict[str, object]] = []
         if mode == "hybrid":
-            hybrid = cast(list[dict[str, object]], self.search_hybrid(query, limit)["results"])
+            hybrid = cast(
+                list[dict[str, object]],
+                self.search_hybrid(query, limit, filters=filters)["results"],
+            )
             return [
                 {**result, "match_type": "+".join(cast(list[str], result["methods"]))}
                 for result in hybrid
             ]
         if mode == "lexical":
-            lexical = cast(list[dict[str, object]], self.search_lexical(query, limit)["results"])
+            lexical = cast(
+                list[dict[str, object]],
+                self.search_lexical(query, limit, filters=filters)["results"],
+            )
             candidates.extend({**result, "match_type": "lexical"} for result in lexical)
         if mode == "semantic":
-            semantic = cast(list[dict[str, object]], self.search_semantic(query, limit)["results"])
+            semantic = cast(
+                list[dict[str, object]],
+                self.search_semantic(query, limit, filters=filters)["results"],
+            )
             candidates.extend({**result, "match_type": "semantic"} for result in semantic)
         return candidates
 

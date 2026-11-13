@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID
@@ -45,6 +45,7 @@ from personal_assistant_api.graph_query import GraphQueryService
 from personal_assistant_api.graph_sync import neo4j_projection_from_environment
 from personal_assistant_api.ingestion_service import IngestionRepository, IngestionService
 from personal_assistant_api.knowledge_service import KnowledgeRepository, KnowledgeService
+from personal_assistant_api.life_engines import LifeEngineService
 from personal_assistant_api.llm import chat_model_from_environment
 from personal_assistant_api.llm_log import database_recorder
 from personal_assistant_api.mem_export import MemExportReader
@@ -53,6 +54,12 @@ from personal_assistant_api.priority import PlanningContext, PriorityValidationE
 from personal_assistant_api.retrieval_service import RetrievalService
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_authenticated_session)])
+
+
+class DecideEngineMigrationRequest(BaseModel):
+    accept: bool = True
+    engine: str | None = Field(default=None, max_length=40)
+    area_id: UUID | None = None
 
 
 class CreateAreaRequest(BaseModel):
@@ -147,10 +154,13 @@ class DependencyRequest(BaseModel):
 
 class UpdateProjectRequest(BaseModel):
     area_id: UUID | None = None
+    engine: str | None = Field(default=None, max_length=40)
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
     desired_outcome: str | None = None
     success_criteria: str | None = None
+    start_date: date | None = None
+    target_date: date | None = None
     status: ProjectStatus | None = None
     manual_priority: int | None = Field(default=None, ge=0, le=100)
     reason: str | None = Field(default=None, max_length=2_000)
@@ -159,6 +169,7 @@ class UpdateProjectRequest(BaseModel):
 class UpdateTaskRequest(BaseModel):
     project_id: UUID | None = None
     area_id: UUID | None = None
+    engine: str | None = Field(default=None, max_length=40)
     parent_task_id: UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = None
@@ -198,6 +209,10 @@ class CreateKnowledgeRequest(BaseModel):
 class UpdateKnowledgeRequest(BaseModel):
     title: str | None = Field(default=None, max_length=500)
     content_markdown: str | None = Field(default=None, min_length=1, max_length=500_000)
+    takeaway: str | None = Field(default=None, max_length=500)
+    vetted: bool | None = None
+    area_id: UUID | None = None
+    engine: str | None = Field(default=None, max_length=40)
     reason: str | None = Field(default=None, max_length=2_000)
 
 
@@ -205,6 +220,9 @@ class KnowledgeSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1_000, pattern=r".*\S.*")
     mode: Literal["lexical", "semantic", "hybrid"] = "lexical"
     limit: int = Field(default=20, ge=1, le=100)
+    tag: str | None = Field(default=None, max_length=100)
+    engine: str | None = Field(default=None, max_length=40)
+    vetted: bool | None = None
 
 
 class KnowledgeRetrieveRequest(KnowledgeSearchRequest):
@@ -439,12 +457,42 @@ def recommend_priorities(
 
 
 @router.get("/areas", tags=["areas"])
+@router.get("/engines", tags=["areas"])
 def list_areas(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     service: CoreService = Depends(get_core_service),
 ) -> list[dict[str, object]]:
     return service.repository.list_active(areas, offset, limit)
+
+
+def _life_engines(service: KnowledgeService) -> LifeEngineService:
+    return LifeEngineService(service.repository, actor=service.actor, knowledge=service)
+
+
+@router.get("/engine-migrations", tags=["areas"])
+def list_engine_migrations(
+    service: KnowledgeService = Depends(get_knowledge_service),
+) -> dict[str, object]:
+    """Proposed Area → Life Engine moves waiting for James. Nothing is remapped here."""
+    return _life_engines(service).list_proposals()
+
+
+@router.post("/engine-migrations/{migration_id}/decide", tags=["areas"])
+def decide_engine_migration(
+    migration_id: UUID,
+    request: DecideEngineMigrationRequest,
+    service: KnowledgeService = Depends(get_knowledge_service),
+) -> dict[str, object]:
+    try:
+        return _life_engines(service).decide(
+            migration_id,
+            engine=request.engine,
+            area_id=request.area_id,
+            accept=request.accept,
+        )
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
 
 
 @router.post("/areas", status_code=status.HTTP_201_CREATED, tags=["areas"])
@@ -891,9 +939,15 @@ def index_knowledge_document(
 def list_knowledge_documents(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
+    tag: str | None = Query(default=None, max_length=100),
+    engine: str | None = Query(default=None, max_length=40),
+    vetted: bool | None = Query(default=None),
     service: KnowledgeService = Depends(get_knowledge_service),
 ) -> dict[str, object]:
-    payload = service.list_documents(offset, limit)
+    try:
+        payload = service.list_documents(offset, limit, tag=tag, engine=engine, vetted=vetted)
+    except (NotFoundError, ValidationError, IntegrityError) as error:
+        raise _translate_error(error) from error
     rows = cast(list[dict[str, object]], payload["results"])
     tags_by_document = service.repository.tag_names_for_entities(
         [cast(UUID, row["id"]) for row in rows]
@@ -969,7 +1023,14 @@ def search_knowledge(
     request: KnowledgeSearchRequest, service: KnowledgeService = Depends(get_knowledge_service)
 ) -> dict[str, object]:
     try:
-        return service.search_documents(request.query, request.mode, request.limit)
+        return service.search_documents(
+            request.query,
+            request.mode,
+            request.limit,
+            tag=request.tag,
+            engine=request.engine,
+            vetted=request.vetted,
+        )
     except (NotFoundError, ValidationError, IntegrityError) as error:
         raise _translate_error(error) from error
 

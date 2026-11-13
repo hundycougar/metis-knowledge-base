@@ -9,6 +9,7 @@ from typing import cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Date,
     DateTime,
     ForeignKey,
     Integer,
@@ -53,6 +54,7 @@ areas = Table(
     Column("status", Text, nullable=False),
     Column("sort_order", Integer, nullable=False),
     Column("parent_area_id", UUID_TYPE, ForeignKey("areas.id")),
+    Column("slug", Text),
 )
 projects = Table(
     "projects",
@@ -63,6 +65,8 @@ projects = Table(
     Column("description", Text),
     Column("desired_outcome", Text),
     Column("success_criteria", Text),
+    Column("start_date", Date),
+    Column("target_date", Date),
     Column("status", Text, nullable=False),
     Column("manual_priority", Integer),
     Column("completed_at", DateTime(timezone=True)),
@@ -353,6 +357,20 @@ def _audit_value(value: object) -> object:
 
 # Tags set by code (never offered to models as topic tags).
 SYSTEM_TAGS = ("daily-view", "low-value", "ai-digest", "knowledge-import", "about-me")
+
+# Life Engines replace Areas. ``name`` is the label; ``slug`` is the stable id and the
+# mirrored knowledge tag. Description stays free for a later 10/10 definition.
+LIFE_ENGINES: tuple[tuple[str, str], ...] = (
+    ("physical-health", "Physical Health"),
+    ("emotions", "Emotions"),
+    ("mind", "Mind"),
+    ("relationships", "Relationships"),
+    ("career", "Career"),
+    ("money", "Money"),
+    ("environment", "Environment"),
+)
+ENGINE_SLUGS = frozenset(slug for slug, _name in LIFE_ENGINES)
+ENGINE_NAMES = dict(LIFE_ENGINES)
 TAG_VOCABULARY_LIMIT = 200
 
 
@@ -743,11 +761,27 @@ class CoreService:
         description: str | None,
         scope: Scope,
         parent_area_id: UUID | None = None,
+        *,
+        slug: str | None = None,
     ) -> dict[str, object]:
-        """Create an area; areas nest as queues, and a sub-queue takes its parent's scope."""
+        """Create an area; areas nest as queues, and a sub-queue takes its parent's scope.
+
+        ``slug`` is set only for a Life Engine. The seven slugs are the stable ids.
+        """
         name = name.strip()
         if not name:
             raise ValidationError("An area needs a name")
+        normalized_slug = None
+        if slug is not None:
+            normalized_slug = slug.strip().casefold()
+            if normalized_slug not in ENGINE_SLUGS:
+                allowed = ", ".join(item for item, _label in LIFE_ENGINES)
+                raise ValidationError(f"engine slug must be one of: {allowed}")
+            if any(
+                row.get("slug") == normalized_slug
+                for row in self.repository.list(areas, 0, 10_000)
+            ):
+                raise ValidationError(f"Engine already exists: {normalized_slug}")
         if parent_area_id:
             if not self.repository.get_active(areas, parent_area_id):
                 raise NotFoundError("Parent area not found")
@@ -760,6 +794,7 @@ class CoreService:
             "status": "ACTIVE",
             "sort_order": 0,
             "parent_area_id": parent_area_id,
+            "slug": normalized_slug,
         }
         self.repository.insert(areas, result)
         self._audit(entity_id, "area.created", {**result, "scope": scope.value})
@@ -841,11 +876,77 @@ class CoreService:
         entity = self.repository.get(entities, area_id)
         return Scope(str(entity["scope"])) if entity else Scope.PERSONAL
 
-    def create_project(
-        self, title: str, area_id: UUID | None, description: str | None, scope: Scope
-    ) -> dict[str, object]:
-        if area_id and not self.repository.get(areas, area_id):
+    def resolve_area_reference(
+        self, area_id: UUID | str | None, engine: str | None
+    ) -> UUID | None:
+        """Resolve an engine slug, an area id, or both when they name the same row.
+
+        ``engine`` is one of the seven Life Engine slugs. An unknown slug is an error.
+        A slug whose engine row has not been seeded yet is not found. Passing neither
+        leaves the area empty.
+        """
+        parsed_area: UUID | None
+        if area_id is None or area_id == "":
+            parsed_area = None
+        elif isinstance(area_id, UUID):
+            parsed_area = area_id
+        elif isinstance(area_id, str):
+            try:
+                parsed_area = UUID(area_id)
+            except ValueError as error:
+                raise ValidationError("area_id must be a UUID") from error
+        else:
+            raise ValidationError("area_id must be a UUID")
+        if engine is not None:
+            if not isinstance(engine, str) or not engine.strip():
+                raise ValidationError("engine must be a Life Engine slug")
+            slug = engine.strip().casefold()
+            if slug not in ENGINE_SLUGS:
+                allowed = ", ".join(item for item, _label in LIFE_ENGINES)
+                raise ValidationError(f"engine must be one of: {allowed}")
+            match = next(
+                (
+                    area
+                    for area in self.repository.list_active(areas, 0, 10_000)
+                    if str(area.get("slug") or "") == slug
+                ),
+                None,
+            )
+            if match is None:
+                raise NotFoundError(f"Engine not found: {slug}")
+            resolved = cast(UUID, match["id"])
+            if parsed_area is not None and parsed_area != resolved:
+                raise ValidationError("engine and area_id refer to different engines")
+            return resolved
+        if parsed_area is not None and not self.repository.get(areas, parsed_area):
             raise NotFoundError("Area not found")
+        return parsed_area
+
+    @staticmethod
+    def _coerce_date(value: object, field: str) -> date | None:
+        if value is None or value == "":
+            return None
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if isinstance(value, str):
+            try:
+                return date.fromisoformat(value)
+            except ValueError as error:
+                raise ValidationError(f"{field} must be an ISO date (YYYY-MM-DD)") from error
+        raise ValidationError(f"{field} must be an ISO date (YYYY-MM-DD)")
+
+    def create_project(
+        self,
+        title: str,
+        area_id: UUID | None,
+        description: str | None,
+        scope: Scope,
+        *,
+        engine: str | None = None,
+    ) -> dict[str, object]:
+        area_id = self.resolve_area_reference(area_id, engine)
         entity_id = self._create_entity("PROJECT", scope)
         result = {
             "id": entity_id,
@@ -854,6 +955,8 @@ class CoreService:
             "description": description,
             "desired_outcome": None,
             "success_criteria": None,
+            "start_date": None,
+            "target_date": None,
             "status": ProjectStatus.ACTIVE.value,
             "manual_priority": None,
             "completed_at": None,
@@ -881,11 +984,11 @@ class CoreService:
         start_after: datetime | None = None,
         recurrence_rule: str | None = None,
         energy_required: str | None = None,
+        engine: str | None = None,
     ) -> dict[str, object]:
         if project_id:
             self.get_project(project_id)
-        if area_id and not self.repository.get(areas, area_id):
-            raise NotFoundError("Area not found")
+        area_id = self.resolve_area_reference(area_id, engine)
         if area_id and self._area_scope(area_id) == Scope.WORK:
             scope = Scope.WORK  # work queues hold WORK content, whoever files into them
         if waiting_for_person_id and not self.repository.get_active(people, waiting_for_person_id):
@@ -946,6 +1049,12 @@ class CoreService:
                 f"energy_required must be one of: {', '.join(sorted(_ENERGY_LEVELS))}"
             )
         return normalized
+
+    def list_projects(self, limit: int = 50) -> dict[str, object]:
+        """Active projects, including outcome, criteria, and dates."""
+        if isinstance(limit, bool) or not 1 <= limit <= 200:
+            raise ValidationError("limit must be an integer between 1 and 200")
+        return {"results": self.repository.list_active(projects, 0, limit)}
 
     def get_project(self, project_id: UUID) -> dict[str, object]:
         project = self.repository.get_active(projects, project_id)
@@ -1172,10 +1281,13 @@ class CoreService:
 
         allowed = {
             "area_id",
+            "engine",
             "title",
             "description",
             "desired_outcome",
             "success_criteria",
+            "start_date",
+            "target_date",
             "status",
             "manual_priority",
         }
@@ -1187,11 +1299,17 @@ class CoreService:
             not isinstance(normalized["title"], str) or not normalized["title"].strip()
         ):
             raise ValidationError("title must be a non-empty string")
-        if "area_id" in normalized and normalized["area_id"] is not None:
-            if not isinstance(normalized["area_id"], UUID) or not self.repository.get(
-                areas, normalized["area_id"]
-            ):
-                raise NotFoundError("Area not found")
+        if "engine" in normalized or "area_id" in normalized:
+            area_value = normalized.get("area_id") if "area_id" in normalized else None
+            engine_value = normalized.get("engine") if "engine" in normalized else None
+            normalized["area_id"] = self.resolve_area_reference(
+                cast(UUID | str | None, area_value),
+                cast(str | None, engine_value),
+            )
+            normalized.pop("engine", None)
+        for field in ("start_date", "target_date"):
+            if field in normalized:
+                normalized[field] = self._coerce_date(normalized[field], field)
         if "status" in normalized:
             normalized["status"] = self._status_value(normalized["status"], ProjectStatus)
         if "manual_priority" in normalized and normalized["manual_priority"] is not None:
@@ -1225,6 +1343,7 @@ class CoreService:
         allowed = {
             "project_id",
             "area_id",
+            "engine",
             "parent_task_id",
             "title",
             "description",
@@ -1252,11 +1371,14 @@ class CoreService:
                 projects, normalized["project_id"]
             ):
                 raise NotFoundError("Project not found")
-        if "area_id" in normalized and normalized["area_id"] is not None:
-            if not isinstance(normalized["area_id"], UUID) or not self.repository.get(
-                areas, normalized["area_id"]
-            ):
-                raise NotFoundError("Area not found")
+        if "engine" in normalized or "area_id" in normalized:
+            area_value = normalized.get("area_id") if "area_id" in normalized else None
+            engine_value = normalized.get("engine") if "engine" in normalized else None
+            normalized["area_id"] = self.resolve_area_reference(
+                cast(UUID | str | None, area_value),
+                cast(str | None, engine_value),
+            )
+            normalized.pop("engine", None)
         if (
             "waiting_for_person_id" in normalized
             and normalized["waiting_for_person_id"] is not None

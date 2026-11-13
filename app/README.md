@@ -78,3 +78,4 @@ The architecture combines transactional truth in PostgreSQL, lexical/semantic me
 - `infra/aws/README.md`: Phase 9 CDK, production deployment, backup, restore, and external-operator handoff.
 - `docs/16-scheduled-reviews.md`: Phase 10 review schedules, MCP-only state rules, and runtime verification.
 - `docs/17-hermes-plugins.md`: third-party Hermes plugins — daily use, operations, enabled/disabled state and the rules they follow.
+- `docs/plans/2026-11-12-meer-life-systems.md`: Meer life systems for Metis (Life Engines replace Areas, Thought Bank, DRIVE, System Sunday). Slice A is the foundation. Keep this plan, this README, and `docs/00-product-vision.md` current as slices ship.

@@ -6,6 +6,28 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-12 — Cursor Grok — Meer life systems, Slice A
+
+- Why: James approved committing the Meer functional design and starting Slice A
+  (Foundation) as one review PR. No merge and no deploy.
+- Now: the plan is `docs/plans/2026-11-12-meer-life-systems.md`. Alembic `0038_life_engines`
+  (after `0037_about_questions`) adds `areas.slug`, knowledge `area_id` / takeaway / vetted
+  columns, and `area_migrations`. It does not move live rows. The operator command
+  `python -m personal_assistant_api.life_engines apply` (and `reverse --run-id`) is the
+  approved step that seeds the seven engines, applies the high-confidence area batch and
+  the four live projects, proposes the ambiguous ones, and archives an old area only when
+  nothing still points at it. Knowledge list/search gain tag, engine, and vetted filters
+  (HTTP and MCP). Projects expose outcome, criteria, start, and target on the model,
+  PATCH, and `assistant.project.update` / `.list`. MCP accepts an engine slug wherever
+  `area_id` was already accepted. Filing a note can store an owner takeaway and mark it
+  vetted. Not deployed.
+- Evidence: `uv run python -m pytest` — the same four failures as `main` (AI quality,
+  nudges, two recurring-task date checks). New Slice A tests pass. `ruff check` on the
+  touched API modules is clean; the pre-existing ruff failures on `main` are unchanged.
+- Loose ends: `apply` must not run on deploy. Unassigned items and sub-queues are not
+  proposed. Search still returns unvetted documents unless `vetted` is set. Knowledge-item
+  vetted columns, link_project, friction, and the Notes screen filters are later slices.
+
 ## 2026-11-12 — Cursor Grok — person lookup by email
 
 - Why: focus-lens needs a read-only way to turn a Gmail sender address into a Metis

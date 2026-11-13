@@ -86,9 +86,10 @@ class StubKnowledgeService:
         return response
 
     def list_documents(
-        self, offset: int, limit: int, document_type: str | None = None
+        self, offset: int, limit: int, document_type: str | None = None, **filters: object
     ) -> dict[str, object]:
         self.index_query = (offset, limit)
+        self.list_filters = filters
         return {
             "results": [
                 {
@@ -106,7 +107,9 @@ class StubKnowledgeService:
         self.update_changes = (changes, reason)
         return {"id": document_id, "title": changes.get("title", "Architecture")}
 
-    def search_documents(self, query: str, mode: str, limit: int) -> dict[str, object]:
+    def search_documents(
+        self, query: str, mode: str, limit: int, **_filters: object
+    ) -> dict[str, object]:
         chunk = self.search_lexical(query, limit)["results"][0]  # type: ignore[index]
         return {
             "query": query,

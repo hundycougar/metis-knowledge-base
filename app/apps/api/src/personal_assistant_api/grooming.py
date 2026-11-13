@@ -36,6 +36,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from personal_assistant_api.core import ENGINE_SLUGS
 from personal_assistant_api.database import session_factory
 
 RATIO_GUARD = 5  # canonical must be used >= 5x every other acceptable spelling
@@ -60,7 +61,7 @@ projects proposals python queues quiz-bank receipt research retrieval rollback s
 screenshot search sql success suggestions sync tasks terminal timezone tools travel trip-brief uber
 usage variant vendor video vision voice-guide wahbe washington work
 """.split()
-)
+) | ENGINE_SLUGS
 
 # Words whose "plural" is a different word; never singularised.
 _PLURAL_STOP = frozenset(

@@ -97,6 +97,8 @@ The assistant can:
 - prepare briefings;
 - revise plans when circumstances change.
 
+Life Engines are the approved direction for how Areas, projects, and the weekly review evolve. The north star above is unchanged. The functional design and slice plan is `docs/plans/2026-11-12-meer-life-systems.md`.
+
 ### Execute
 
 Hermes can take controlled actions through MCP tools.

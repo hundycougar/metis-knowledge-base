@@ -6,7 +6,11 @@ Update it when priorities change; record *what was done* in `WORKLOG.md`, not he
 Owner goals, budget and preferences: see "Owner Context" in `AGENTS.md`.
 
 ## Now
-1. **About Me** (in review, not deployed) — `docs/plans/2026-11-about-me.md`.
+1. **Meer life systems, Slice A** (in review, not deployed) — `docs/plans/2026-11-12-meer-life-systems.md`.
+   Life Engines replace Areas. Schema is in Alembic `0038_life_engines`. Live rows move only
+   when an operator runs `python -m personal_assistant_api.life_engines apply` after James
+   approves that step. Do not deploy with this PR.
+2. **About Me** (in review, not deployed) — `docs/plans/2026-11-about-me.md`.
    Biographer questions in the dashboard About tab. Questions are data; each answer is an ABOUT
    knowledge document. Approved 2026-11-09.
 2. **Capture channels + propose-then-approve triage** — `docs/plans/2026-09-27-capture-channels.md`.
