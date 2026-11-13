@@ -867,10 +867,32 @@ class CoreService:
                 "parent_area_id": area.get("parent_area_id"),
                 "description": area.get("description"),
                 "scope": self._area_scope(cast(UUID, area["id"])).value,
+                "slug": area.get("slug"),
             }
             for area in rows.values()
         ]
         return sorted(queues, key=lambda queue: str(queue["path"]).casefold())
+
+    def list_engines(self, offset: int = 0, limit: int = 200) -> list[dict[str, object]]:
+        """Active Life Engines only. A row is an engine when ``slug`` is non-blank.
+
+        Legacy areas stay on ``list_queues`` and ``GET /areas`` until a proposal
+        decides them. Engine pickers (``GET /engines``, ``assistant.queue.list``)
+        use this list.
+        """
+        if (
+            isinstance(offset, bool)
+            or isinstance(limit, bool)
+            or offset < 0
+            or not 1 <= limit <= 10_000
+        ):
+            raise ValidationError("offset and limit must bound the engine list")
+        engines = [
+            row
+            for row in self.list_queues()
+            if isinstance(row.get("slug"), str) and str(row["slug"]).strip()
+        ]
+        return engines[offset : offset + limit]
 
     def _area_scope(self, area_id: UUID) -> Scope:
         entity = self.repository.get(entities, area_id)

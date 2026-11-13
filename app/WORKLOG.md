@@ -6,6 +6,24 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-13 — Cursor Grok — live UI is the repo
+
+- Why: the API/MCP Slice A deploy could not reach the web UI. The UI image was an overlay
+  chain that had drifted from `main`, so Life Engines never showed up in the browser.
+- Now: the live-only `metis_*` modules and static assets live in
+  `apps/api/src/personal_assistant_api`. Shared Python stays on `main` (PR #3 and #4 win).
+  The dashboard plugin keeps the in-process backend, grooming, tags, and attachments, and
+  adds the Review engine-proposal queue, Engine labels, and the file-as-note takeaway.
+  `GET /api/v1/engines` and `assistant.queue.list` return only areas with a slug.
+  `ui/Dockerfile` builds that package; `ui/run-ui.sh` still recreates `metis-ui-test` on
+  `127.0.0.1:8787`. Not deployed.
+- Evidence: `uv run python -m pytest` for the engine, queue, MCP, and UI login tests.
+  Full API suite still has the four known failures on `main`.
+- Loose ends: the operator builds a new tag, backs up the plugin, and reruns `run-ui.sh`
+  only after James approves. Legacy areas stay on `GET /areas` and the Admin list until
+  their proposals are decided. The admin "Add engine" form still creates an area row
+  without a slug; the seven engines come from `life_engines apply`.
+
 ## 2026-11-12 — Cursor Grok — Meer life systems, Slice A
 
 - Why: James approved committing the Meer functional design and starting Slice A

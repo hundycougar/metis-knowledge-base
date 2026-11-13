@@ -238,7 +238,8 @@ function buildInbox(body){
   let P=[],I=[];
   const draw=async()=>{
     try{
-      const [pr,ib]=await Promise.all([get('/proposals'),get('/inbox')]);
+      const [pr,ib,eng]=await Promise.all([get('/proposals'),get('/inbox'),get('/engines').catch(()=>({engines:[]}))]);
+      const engOpts=(eng.engines||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
       P=pr.proposals||[];I=(ib.items||[]).filter(i=>!P.some(p=>p.inbox_item_id===i.id));
       const n=P.length+I.length;
       root.innerHTML=`<h3 class="sec">awaiting review · <span class="cnt">${n}</span></h3>`+
@@ -249,14 +250,19 @@ function buildInbox(body){
          ${p.rationale?`<div class="faint" style="font-size:11.5px;margin-top:4px"><i>${esc(trunc(p.rationale,200))}</i></div>`:''}
          <div style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${(pp.tags||[]).map(t=>`<span class="chip tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}${pp.due_date?`<span class="chip">due ${esc(pp.due_date)}</span>`:''}</div>
          <div class="fileas"><label>file as <select class="into" data-f="action">${['TASK','NOTE','REFERENCE','DISCARD'].map(a=>`<option value="${a}"${a===act?' selected':''}>${a.toLowerCase()}</option>`).join('')}</select></label>
-           <input class="in ptitle" data-f="title" value="${esc(pp.title||'')}" placeholder="title" aria-label="Title"${act==='DISCARD'?' hidden':''}></div>
+           <input class="in ptitle" data-f="title" value="${esc(pp.title||'')}" placeholder="title" aria-label="Title"${act==='DISCARD'?' hidden':''}>
+           <select class="in pengine" data-f="engine" aria-label="Engine"${act==='DISCARD'?' hidden':''}><option value="">engine</option>${engOpts}</select>
+           <input class="in ptake" data-f="takeaway" placeholder="takeaway (your words)" aria-label="Takeaway"${act==='NOTE'||act==='REFERENCE'?'':' hidden'}></div>
          <div class="acts"><button class="btn pri" data-act="approve">${act==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+esc(act.toLowerCase())}</button><button class="btn ghost" data-act="reject">✕ reject</button><button class="btn ghost del" data-act="discard" title="Junk: discard the capture (marked processed, never erased)">🗑 discard</button></div></div>`;}).join('')+
        I.map(i=>`<div class="card" data-iid="${esc(i.id)}"><div class="src">capture · ${esc(fmtWhen(i.captured_at))}${i.attachment?' · 📎 attachment':''}</div><div class="clip3">${esc(trunc(i.captured_text,300))}</div>
          <div class="acts"><button class="btn pri" data-act="convert">→ make task</button><button class="btn ghost" data-act="process">mark reviewed</button></div></div>`).join('');
     }catch(e){root.innerHTML=errHTML(e,true);}
   };
   root.addEventListener('change',e=>{const s=e.target.closest('[data-f="action"]');if(!s)return;const card=s.closest('.card');const v=s.value;
-    $('.ptitle',card).hidden=v==='DISCARD';const ap=$('[data-act="approve"]',card);ap.dataset.armed='';ap.classList.remove('arm');ap.textContent=v==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+v.toLowerCase();});
+    $('.ptitle',card).hidden=v==='DISCARD';
+    const engEl=$('.pengine',card);if(engEl)engEl.hidden=v==='DISCARD';
+    const takeEl=$('.ptake',card);if(takeEl)takeEl.hidden=!(v==='NOTE'||v==='REFERENCE');
+    const ap=$('[data-act="approve"]',card);ap.dataset.armed='';ap.classList.remove('arm');ap.textContent=v==='DISCARD'?'🗑 discard (junk)':'✓ approve as '+v.toLowerCase();});
   root.addEventListener('click',async e=>{
     const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
     if(a==='retry'){draw();return;}
@@ -269,6 +275,8 @@ function buildInbox(body){
         if(a==='approve'){ // send only what changed, like classic Review
           const body={},act=$('[data-f="action"]',card).value,title=$('.ptitle',card).value;
           if(act!==p.action)body.action=act;if(act!=='DISCARD'&&title!==(pp.title||''))body.title=title;
+          const chosen=$('[data-f="engine"]',card);if(act!=='DISCARD'&&chosen&&chosen.value)body.area_id=chosen.value;
+          const take=$('.ptake',card);if((act==='NOTE'||act==='REFERENCE')&&take&&take.value.trim())body.takeaway=take.value.trim();
           await post('/proposals/'+id+'/approve',body);b.dataset.done=act;}
         else if(a==='discard')await post('/proposals/'+id+'/approve',{action:'DISCARD'});
         else if(a==='reject')await post('/proposals/'+id+'/reject',{});

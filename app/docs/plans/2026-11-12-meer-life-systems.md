@@ -1,7 +1,7 @@
 # Meer life systems for Metis
 
 **Date:** 2026-11-12
-**Status:** Design complete, awaiting approval to commit plan and begin Slice A (Foundation). No merge or deploy without James's explicit approval.
+**Status:** Slice A foundation is in the repo (migration `0038`, engines, filters, project fields, takeaway/vetted) and the web UI now builds from that same tree. Not deployed. The operator applies live row moves with `life_engines apply` only after James approves that step. No merge or deploy of the UI pull request without James's explicit approval.
 **Owner:** Metis (improvements). Noodle keeps cron, catch-up, and deploys.
 **Source:** Ben Meer, *How to Be Good at Life* — Thought Bank, seven Life Engines, DRIVE, System Sunday, and the supporting rituals below.
 

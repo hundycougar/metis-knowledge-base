@@ -1191,3 +1191,22 @@ def test_knowledge_search_defaults_to_hybrid() -> None:
     server = build_server(tool_service=service)
     asyncio.run(server.call_tool("assistant.knowledge.search", {"query": "citation"}))
     assert service.knowledge_search_call[1] == "hybrid"
+
+
+def test_mcp_queue_list_returns_engines_only() -> None:
+    """assistant.queue.list is the engine picker. Legacy areas stay off it."""
+    from personal_assistant_api.mcp_server import ApplicationMcpToolService
+
+    class _Core:
+        def list_queues(self) -> list[dict[str, object]]:
+            raise AssertionError("queue.list must not include areas that are not engines")
+
+        def list_engines(self, offset: int = 0, limit: int = 200) -> list[dict[str, object]]:
+            self.called = (offset, limit)
+            return [{"id": "mind", "name": "Mind", "slug": "mind"}]
+
+    core = _Core()
+    service = ApplicationMcpToolService.__new__(ApplicationMcpToolService)
+    service.core_service = core  # type: ignore[assignment]
+    assert service.queue_list() == {"queues": [{"id": "mind", "name": "Mind", "slug": "mind"}]}
+    assert core.called == (0, 200)

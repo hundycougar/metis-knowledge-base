@@ -58,8 +58,8 @@ const PRESETS=[['Low',20],['Normal',50],['High',75],['Critical',95]];
 const presetOf=v=>v==null?50:PRESETS.reduce((a,b)=>Math.abs(b[1]-v)<Math.abs(a[1]-v)?b:a)[1];
 function queuePaths(areas){const by={};areas.forEach(a=>by[a.id]=a);
   return areas.map(a=>{const n=[],seen={};let c=a;while(c&&!seen[c.id]){seen[c.id]=1;n.unshift(c.name);c=by[c.parent_area_id];}return{id:a.id,path:n.join(' › ')};}).sort((x,y)=>x.path.toLowerCase()<y.path.toLowerCase()?-1:1);}
-const loadRefs=()=>Promise.all([cached('projects',120000,()=>get('/projects')).catch(()=>({projects:[]})),cached('areas',120000,()=>get('/areas')).catch(()=>({areas:[]})),loadTags().catch(()=>[])])
-  .then(([p,a])=>({projects:p.projects||[],queues:queuePaths(a.areas||[])}));
+const loadRefs=()=>Promise.all([cached('projects',120000,()=>get('/projects')).catch(()=>({projects:[]})),cached('engines',120000,()=>get('/engines')).catch(()=>({engines:[]})),loadTags().catch(()=>[])])
+  .then(([p,a])=>({projects:p.projects||[],queues:queuePaths(a.engines||[])}));
 // Editable statuses: the open ones. DONE goes through "mark done" (POST /complete, which also
 // schedules the next recurring instance); delete/cancel are not offered here.
 const EDIT_STATUSES=['INBOX','READY','ACTIVE','WAITING','BLOCKED','SCHEDULED','SOMEDAY'];
@@ -85,7 +85,7 @@ async function taskEditor(root,uuid,onDone){
       <label>Estimate (min)<input class="in" type="number" min="0" step="5" name="est" value="${esc(o.est)}"></label>
       <label>Status${sel('status',stOpts.map(s=>[s,s.charAt(0)+s.slice(1).toLowerCase()]),o.status)}</label></div>
     <div class="trow"><label>Importance${sel('imp',PRESETS.map(([l,v])=>[v,l]),o.imp)}</label><label>Urgency${sel('urg',PRESETS.map(([l,v])=>[v,l]),o.urg)}</label></div>
-    <div class="trow"><label>Project${sel('project',projOpts,o.project)}</label><label>Queue${sel('area',qOpts,o.area)}</label></div>
+    <div class="trow"><label>Project${sel('project',projOpts,o.project)}</label><label>Engine${sel('area',qOpts,o.area)}</label></div>
     <label>Tags<span class="tpslot"></span></label>
     <div class="faint tmsg" style="font-size:11.5px;min-height:16px">${e.scheduled_at&&!e.due_at?'due shows the scheduled date (as in classic); it is only saved as a due date if you change it':''}</div>
     <div class="acts"><button class="btn pri" type="submit" data-act="save">save changes</button><button class="btn ghost" type="button" data-act="cancel">cancel</button></div></form>`;

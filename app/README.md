@@ -78,4 +78,14 @@ The architecture combines transactional truth in PostgreSQL, lexical/semantic me
 - `infra/aws/README.md`: Phase 9 CDK, production deployment, backup, restore, and external-operator handoff.
 - `docs/16-scheduled-reviews.md`: Phase 10 review schedules, MCP-only state rules, and runtime verification.
 - `docs/17-hermes-plugins.md`: third-party Hermes plugins — daily use, operations, enabled/disabled state and the rules they follow.
-- `docs/plans/2026-11-12-meer-life-systems.md`: Meer life systems for Metis (Life Engines replace Areas, Thought Bank, DRIVE, System Sunday). Slice A is the foundation. Keep this plan, this README, and `docs/00-product-vision.md` current as slices ship.
+- `docs/plans/2026-11-12-meer-life-systems.md`: Meer life systems for Metis (Life Engines replace Areas, Thought Bank, DRIVE, System Sunday). Slice A is the foundation (in the repo, not deployed). Keep this plan, this README, and `docs/00-product-vision.md` current as slices ship.
+
+## Web UI
+
+The standalone UI is `python -m personal_assistant_api.metis_ui` in the API package (`metis_ui.py` and the other `metis_*` modules). It is not a second copy of the Python tree. Build the image from `app/apps/api`:
+
+```bash
+docker build -f ui/Dockerfile -t metis-ui-test:life-engines-ui app/apps/api
+```
+
+`ui/run-ui.sh` recreates container `metis-ui-test` on `127.0.0.1:8787` with the existing env file and the plugin mounted read-only at `/plugin`. Copy the plugin from `hermes/dashboard-plugin/personal-assistant/dashboard/` onto that mount. `METIS_PLUGIN_BACKEND=inprocess` (set by the UI process) runs reads and writes in the UI image's own Python. The operator deploy and rollback steps are in the repository root `README.md`.

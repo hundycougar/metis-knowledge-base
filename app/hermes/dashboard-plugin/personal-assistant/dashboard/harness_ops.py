@@ -636,6 +636,21 @@ def set_project_people(session, args):
     return {"project_id": args["project_id"], "person_ids": [str(p) for p in ids]}
 
 
+def grooming_decide(session, args):
+    """Review-tab Grooming decision: merge (into a chosen tag), keep both, or dismiss."""
+    from personal_assistant_api.grooming import decide
+
+    decision = str(args.get("decision") or "")
+    into = args.get("into")
+    return decide(
+        session,
+        str(_parse_uuid(args.get("suggestion_id"))),
+        decision,
+        into=str(into) if into else None,
+        actor=(ACTOR.actor_type, ACTOR.actor_id),
+    )
+
+
 OPS = {
     "create_task": create_task,
     "quick_add": quick_add,
@@ -686,6 +701,7 @@ OPS = {
     "about_question_update": about_question_update,
     "about_reorder": about_reorder,
     "about_answer": about_answer,
+    "grooming_decide": grooming_decide,
 }
 
 REPLY_MARK = "@@harness-reply@@ "
@@ -708,7 +724,8 @@ def run(command):
         session.close()
 
 
-if "--serve" in sys.argv:
+# Importing this module (the in-process UI backend) must not read stdin or start the worker.
+if __name__ == "__main__" and "--serve" in sys.argv:
     # Long-lived mode: one JSON command per stdin line, one marked reply line each. Importing
     # the application costs ~2.5 s, so the dashboard keeps one of these warm instead of
     # starting Python per click. The marker keeps stray prints from being read as a reply.
@@ -721,7 +738,7 @@ if "--serve" in sys.argv:
             reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
         sys.stdout.write(REPLY_MARK + json.dumps(reply, default=str) + "\n")
         sys.stdout.flush()
-else:
+elif __name__ == "__main__":
     reply = run(json.loads(sys.stdin.read()))
     print(json.dumps(reply, default=str))
     if not reply.get("ok"):

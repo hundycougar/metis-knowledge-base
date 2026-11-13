@@ -1,2 +1,0 @@
-FROM metis-ui-test:attachments-20261026
-COPY src/ /app/src/personal_assistant_api/

@@ -17,7 +17,8 @@ js2=rd('s2.js')+'\n'+rd('s2b.js')
 js3=rd('s3a.js')+'\n'+rd('s3b.js')+'\n'+rd('s3d.js')+'\n'+rd('s3e.js')+'\n'+rd('s3f.js')+'\n'+rd('s3c.js')
 for s in (js1,js2,js3): assert '</script' not in s
 html=head+'\n'+markup+'\n<script>\n'+js1+'\n</script>\n<script>\n'+js2+'\n</script>\n<script>\n'+js3+'\n</script>\n</body>\n</html>\n'
-os.makedirs('src/personal_assistant_api/metis_ui_static/desktop',exist_ok=True)
-open('src/personal_assistant_api/metis_ui_static/desktop/index.html','w').write(html)
+out='../app/apps/api/src/personal_assistant_api/metis_ui_static/desktop'
+os.makedirs(out,exist_ok=True)
+open(out+'/index.html','w').write(html)
 for i,j in enumerate([js1,js2,js3]):open(f'/tmp/dj{i}.js','w').write(j)
 print(len(html))

@@ -1,4 +1,0 @@
-# Metis desktop phase 3 (2026-10-31): full note editing in the Notes window / note windows.
-# Adds read-only GET /desktop/note/{id}[/version]; saves use the classic PATCH /note/{id} + PUT /note/{id}/tags.
-FROM metis-ui-test:desktop2-20261031
-COPY src/ /app/src/personal_assistant_api/

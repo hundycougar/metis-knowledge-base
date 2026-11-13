@@ -1,5 +1,0 @@
-# Metis Activity tab (2026-11-02): metis_activity.py (routes + Samsung zip upload), exercise_service.py,
-# samsung_import.py, mcp_server.py, metis_ui.py (mount), desktop index.html (Activity window).
-# Build context: src/ = those files.
-FROM metis-ui-test:attended-20261102
-COPY src/ /app/src/personal_assistant_api/

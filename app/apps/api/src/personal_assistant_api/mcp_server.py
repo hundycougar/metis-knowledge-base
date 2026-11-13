@@ -581,7 +581,10 @@ class ApplicationMcpToolService:
         )
 
     def queue_list(self) -> dict[str, object]:
-        return cast(dict[str, object], _json_safe({"queues": self.core_service.list_queues()}))
+        return cast(
+            dict[str, object],
+            _json_safe({"queues": self.core_service.list_engines(0, 200)}),
+        )
 
     def person_dossier(self, person: str) -> dict[str, object]:
         service = PersonDossierService(
@@ -1956,9 +1959,10 @@ def build_server(
 
     @tool(name="assistant.queue.list")
     def queue_list() -> dict[str, object]:
-        """James's Life Engines (and any area not yet migrated), with nested paths.
+        """James's Life Engines (areas with a slug), with nested paths.
 
-        File a task into one by passing its id as area_id, or its slug as engine, to
+        Legacy areas that are still waiting on a proposal are not listed. File a task
+        into one by passing its id as area_id, or its slug as engine, to
         assistant.task.create. A task filed into a WORK-scoped engine becomes WORK."""
         return call_service(lambda service: service.queue_list())
 

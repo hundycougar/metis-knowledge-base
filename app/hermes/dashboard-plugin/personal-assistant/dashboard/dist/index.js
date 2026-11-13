@@ -93,6 +93,20 @@
     ".metis-root button:active:not(:disabled){transform:scale(.96)}",
     ".metis-root button:disabled{opacity:.5;cursor:not-allowed}",
     ".metis-root button[data-busy]{opacity:.6;cursor:progress}",
+    ".metis-tp{position:relative}",
+    ".metis-tp-box{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;min-height:2.1rem;cursor:text}",
+    ".metis-tp-chip{display:inline-flex;align-items:center;gap:.2rem;font-size:.75rem;padding:.1rem .2rem .1rem .45rem;border-radius:.35rem;background:rgba(127,127,127,.15)}",
+    ".metis-tp-x{cursor:pointer;opacity:.6;padding:0 .25rem;border-radius:.25rem}",
+    ".metis-tp-x:hover{opacity:1;background:rgba(127,127,127,.25)}",
+    ".metis-tp-input{flex:1;min-width:6rem;border:0;outline:0;background:transparent;color:inherit;font:inherit;padding:.1rem 0}",
+    ".metis-tp-menu{position:absolute;z-index:50;left:0;right:0;top:100%;margin-top:.2rem;max-height:16rem;overflow-y:auto;border-radius:.5rem;border:1px solid rgba(127,127,127,.3);background:#fff;color:#0f172a;box-shadow:0 .5rem 1.5rem rgba(0,0,0,.15);padding:.25rem}",
+    "@media (prefers-color-scheme:dark){.metis-tp-menu{background:#1b1e25;color:#f3f4f6;border-color:rgba(255,255,255,.15)}}",
+    ".metis-tp-head{font-size:.7rem;opacity:.6;padding:.2rem .5rem;text-transform:uppercase;letter-spacing:.03em}",
+    ".metis-tp-opt{font-size:.85rem;padding:.3rem .5rem;border-radius:.35rem;cursor:pointer}",
+    ".metis-tp-opt.on{background:rgba(99,102,241,.15)}",
+    ".metis-tp-opt.k-near .metis-tp-note,.metis-tp-opt.k-alias .metis-tp-note{color:#b45309}",
+    ".metis-tp-opt.k-create{border-top:1px solid rgba(127,127,127,.2);margin-top:.15rem}",
+    ".metis-tp-uses,.metis-tp-note{font-size:.75rem;opacity:.7}",
   ].join("");
 
   if (!document.getElementById("metis-style")) {
@@ -148,6 +162,63 @@
   function post(path, body) {
     return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
+  // ------------------------------------------------------------- file uploads
+  // Multipart upload with progress (XHR: fetch has no upload progress). Same-origin, so the
+  // session cookie and the Origin check apply exactly as for every other write.
+  const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
+  function fmtSize(n) {
+    if (n == null) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB";
+    return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
+  }
+  function uploadFile(path, file, fields, onProgress, maxBytes) {
+    const cap = maxBytes || MAX_UPLOAD_BYTES;
+    return new Promise(function (resolve, reject) {
+      if (file.size > cap) return reject(new Error(file.name + " is larger than " + Math.round(cap / 1048576) + " MB"));
+      if (!file.size) return reject(new Error(file.name + " is empty"));
+      const x = new XMLHttpRequest();
+      x.open("POST", API + path);
+      x.withCredentials = true;
+      if (x.upload && onProgress) x.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      x.onload = function () {
+        let b = {};
+        try { b = JSON.parse(x.responseText || "{}"); } catch (_) {}
+        if (x.status >= 200 && x.status < 300) return resolve(b);
+        const d = b.detail;
+        reject(new Error((typeof d === "string" ? d : (d ? JSON.stringify(d) : "")) || ("upload failed: " + x.status)));
+      };
+      x.onerror = function () { reject(new Error("Network error while uploading " + file.name)); };
+      const fd = new FormData();
+      fd.append("file", file, file.name);
+      Object.keys(fields || {}).forEach(function (k) { if (fields[k] != null) fd.append(k, fields[k]); });
+      x.send(fd);
+    });
+  }
+  // Upload a list of files one after another; resolves with the replies.
+  function uploadEach(path, files, fields, onEach) {
+    const list = Array.prototype.slice.call(files || []);
+    const out = [];
+    return list.reduce(function (chain, f, i) {
+      return chain.then(function () {
+        onEach && onEach(f, i, list.length, 0);
+        return uploadFile(path, f, fields, function (pct) { onEach && onEach(f, i, list.length, pct); })
+          .then(function (r) { out.push(r); });
+      });
+    }, Promise.resolve()).then(function () { return out; });
+  }
+  function dropProps(setDrag, onFiles) {
+    return {
+      onDragOver: function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0) { e.preventDefault(); setDrag(true); } },
+      onDragLeave: function (e) { if (!e.currentTarget.contains(e.relatedTarget)) setDrag(false); },
+      onDrop: function (e) {
+        if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+        e.preventDefault(); setDrag(false); onFiles(e.dataTransfer.files);
+      },
+    };
+  }
+  const dropOn = { outline: "2px dashed rgba(99,102,241,.7)", outlineOffset: "2px", background: "rgba(99,102,241,.06)" };
+
   // The editor ships as a sibling file (served over HTTP, no build step).
   // Capture our own URL at parse time; inject once and resolve when
   // window.__METIS_EDITOR__ appears.
@@ -199,6 +270,154 @@
   function Notice(props) {
     if (!props.text) return null;
     return h("p", { className: "text-xs " + (props.error ? "text-red-500" : "text-muted-foreground") }, props.text);
+  }
+
+  // --------------------------------------------------------------- Tag picker
+  // Chips + typeahead over the existing tag vocabulary (GET /tags, sorted by usage). Typing
+  // shows matching tags, an alias's canonical tag ("covca" -> covered-california), and
+  // near-matches ("did you mean"), and a new tag needs the explicit "Create new tag" choice.
+  // The value stays a comma-separated string, so every form keeps its save payload as-is.
+  // Only the <input> is labelable inside the surrounding <label>, so clicks on chips or the
+  // menu can never be forwarded to a remove control.
+  var _tagVocab = null;
+  function loadTagVocab(force) {
+    if (_tagVocab && !force) return _tagVocab;
+    _tagVocab = request("/tags").then(function (d) {
+      const tags = (d.tags || []).map(function (t) { return { n: t.n, u: t.u || 0, k: tagNorm(t.n) }; });
+      const byNorm = {};
+      tags.forEach(function (t) { if (!byNorm[t.k] || byNorm[t.k].u < t.u) byNorm[t.k] = t; });
+      const aliases = {};
+      (d.aliases || []).forEach(function (a) { aliases[tagNorm(a.a)] = a.c; });
+      return { tags: tags, byNorm: byNorm, aliases: aliases, uses: Object.fromEntries(tags.map(function (t) { return [t.n, t.u]; })) };
+    }).catch(function () { _tagVocab = null; return { tags: [], byNorm: {}, aliases: {}, uses: {} }; });
+    return _tagVocab;
+  }
+  function tagNorm(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
+  function tagForm(s) {
+    return String(s || "").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+  }
+  function tagStem(k) { return k.length > 4 ? k.replace(/(es|s)$/, "") : k; }
+  function tagLev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = []; for (let j = 0; j <= b.length; j++) prev.push(j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let best = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+        if (cur[j] < best) best = cur[j];
+      }
+      if (best > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function tagList(value) {
+    const out = [];
+    String(value || "").split(",").forEach(function (s) { const t = s.trim().toLowerCase(); if (t && out.indexOf(t) < 0) out.push(t); });
+    return out;
+  }
+  // Ordered options for the typed text: [{name, uses, kind: alias|match|near|create|popular, note}]
+  function tagOptions(vocab, text, chosen) {
+    const t = tagForm(text), k = tagNorm(text);
+    const out = [], seen = {};
+    function push(name, kind, note) {
+      if (!name || seen[name] || chosen.indexOf(name) >= 0) return;
+      seen[name] = true; out.push({ name: name, uses: vocab.uses[name] || 0, kind: kind, note: note || "" });
+    }
+    if (!k) {
+      vocab.tags.slice().sort(function (a, b) { return b.u - a.u; }).slice(0, 12)
+        .forEach(function (x) { push(x.n, "popular"); });
+      return out;
+    }
+    const alias = vocab.aliases[k];
+    if (alias) push(alias, "alias", "“" + t + "” is an alias");
+    const exact = vocab.byNorm[k];
+    if (exact) push(exact.n, "match", exact.n !== t ? "same tag" : "");
+    const matches = vocab.tags.filter(function (x) { return x.k.indexOf(k) >= 0 || x.n.indexOf(t) >= 0; })
+      .sort(function (a, b) {
+        const pa = a.k.indexOf(k) === 0 ? 0 : 1, pb = b.k.indexOf(k) === 0 ? 0 : 1;
+        return pa - pb || b.u - a.u || a.n.length - b.n.length;
+      }).slice(0, 7);
+    matches.forEach(function (x) { push(x.n, "match"); });
+    if (!exact && !alias && k.length >= 4) {
+      const st = tagStem(k), max = k.length >= 7 ? 2 : 1;
+      vocab.tags.filter(function (x) {
+        return x.u >= 2 && !seen[x.n] && (tagStem(x.k) === st || tagLev(x.k, k, max) <= max);
+      }).sort(function (a, b) { return b.u - a.u; }).slice(0, 3)
+        .forEach(function (x) { push(x.n, "near", "did you mean?"); });
+    }
+    if (!exact && !alias && t && chosen.indexOf(t) < 0) out.push({ name: t, uses: 0, kind: "create", note: "" });
+    return out;
+  }
+  function TagPicker(props) {
+    const [vocab, setVocab] = React.useState(null);
+    const [text, setText] = React.useState("");
+    const [open, setOpen] = React.useState(false);
+    const [hi, setHi] = React.useState(-1);
+    const chosen = tagList(props.value);
+    React.useEffect(function () {
+      let alive = true;
+      loadTagVocab().then(function (v) { if (alive) setVocab(v); });
+      return function () { alive = false; };
+    }, []);
+    const v = vocab || { tags: [], byNorm: {}, aliases: {}, uses: {} };
+    const opts = open ? tagOptions(v, text, chosen) : [];
+    // Enter never silently "corrects" to a did-you-mean tag: until the arrows/mouse pick one,
+    // the highlight sits on the first non-near option (an exact/alias match, or Create new).
+    const autoHi = Math.max(0, opts.findIndex(function (o) { return o.kind !== "near"; }));
+    const cur = hi >= 0 ? hi : autoHi;
+    function emit(list) { props.onChange(list.join(", ")); }
+    function add(name) {
+      const n = tagForm(name);
+      if (n && chosen.indexOf(n) < 0) emit(chosen.concat([n]));
+      setText(""); setHi(-1);
+    }
+    function remove(name) { emit(chosen.filter(function (x) { return x !== name; })); }
+    // Leftover text on blur resolves like the old comma field did: an existing/alias tag when
+    // it is one, else the typed tag, so nothing typed is silently dropped.
+    function commitLeftover() {
+      if (!text.trim()) return;
+      const k = tagNorm(text);
+      const target = v.aliases[k] || (v.byNorm[k] && v.byNorm[k].n) || text;
+      add(target);
+    }
+    function onKey(e) {
+      if (e.key === "Enter" || e.key === "," || e.key === "Tab") {
+        if (!text.trim()) { if (e.key === "Enter") e.preventDefault(); return; }
+        e.preventDefault();
+        const o = opts[Math.min(cur, opts.length - 1)];
+        add(o ? o.name : text);
+      } else if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHi(Math.min(cur + 1, Math.max(opts.length - 1, 0))); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); setHi(Math.max(cur - 1, 0)); }
+      else if (e.key === "Escape") { setOpen(false); }
+      else if (e.key === "Backspace" && !text && chosen.length) { remove(chosen[chosen.length - 1]); }
+    }
+    function optLabel(o) {
+      if (o.kind === "create") return h("span", null, "+ Create new tag “", h("b", null, o.name), "”");
+      return h("span", null, h("span", { className: "metis-tp-name" }, "#" + o.name),
+        o.uses ? h("span", { className: "metis-tp-uses" }, " · " + o.uses) : null,
+        o.note ? h("span", { className: "metis-tp-note" }, " — " + o.note) : null);
+    }
+    return h("div", { className: "metis-tp" },
+      h("div", { className: "metis-tp-box " + inputCls },
+        chosen.map(function (t) {
+          return h("span", { key: t, className: "metis-tp-chip", title: (v.uses[t] != null ? v.uses[t] + " uses" : "new tag") },
+            "#" + t,
+            h("span", { className: "metis-tp-x", role: "button", "aria-label": "Remove tag " + t, tabIndex: -1,
+              onMouseDown: function (e) { e.preventDefault(); e.stopPropagation(); remove(t); } }, "×"));
+        }),
+        h("input", { className: "metis-tp-input", value: text, placeholder: chosen.length ? "" : (props.placeholder || "Add tags…"),
+          onChange: function (e) { setText(e.target.value); setOpen(true); setHi(-1); },
+          onFocus: function () { setOpen(true); }, onKeyDown: onKey,
+          onBlur: function () { commitLeftover(); setOpen(false); } })),
+      open && opts.length ? h("div", { className: "metis-tp-menu", role: "listbox" },
+        !text.trim() ? h("div", { className: "metis-tp-head" }, "Most-used tags") : null,
+        opts.map(function (o, i) {
+          return h("div", { key: o.kind + ":" + o.name, role: "option", "aria-selected": i === cur,
+            className: "metis-tp-opt" + (i === cur ? " on" : "") + " k-" + o.kind,
+            onMouseEnter: function () { setHi(i); },
+            onMouseDown: function (e) { e.preventDefault(); add(o.name); } }, optLabel(o));
+        })) : null);
   }
 
   // --------------------------------------------------------------- Queues
@@ -290,8 +509,8 @@
         h("div", { className: "metis-fields" },
           h(Field, { label: "When (YYYY, YYYY-MM or YYYY-MM-DD)" }, h("input", { className: inputCls, value: draft.date,
             onChange: function (e) { set("date", e.target.value); } })),
-          h(Field, { label: "Tags (comma separated)" }, h("input", { className: inputCls, value: draft.tags,
-            onChange: function (e) { set("tags", e.target.value); } }))),
+          h(Field, { label: "Tags" }, h(TagPicker, { value: draft.tags,
+            onChange: function (v) { set("tags", v); } }))),
         h("textarea", { className: inputCls, style: { minHeight: "4rem" }, value: draft.description, placeholder: "Details",
           onChange: function (e) { set("description", e.target.value); } }),
         h("div", { className: "flex gap-2" },
@@ -324,6 +543,332 @@
           ? h("button", { className: btnCls, type: "button", onClick: function () { act({ status: "DISMISSED" }, "Dismissed."); } }, "Dismiss")
           : h("button", { className: btnCls, type: "button", onClick: function () { act({ status: "CONFIRMED" }, "Restored."); } }, "Restore")));
   }
+
+  // ------------------------------------------------------------------ About
+  // Biographer questions. The catalog is data (seeded when this tab opens), and each answer
+  // is Markdown saved through the same service the agent uses. Export is client-side.
+  function aboutEditorName(id) {
+    if (!id || id === "dashboard") return "you";
+    if (id === "noodle") return "Noodle";
+    if (id === "assistant-mcp") return "Hermes";
+    return id;
+  }
+  function aboutWhen(iso) {
+    const when = new Date(iso);
+    return isNaN(when.getTime()) ? (iso || "") : when.toLocaleString();
+  }
+  function aboutEditedLine(answer) {
+    if (!answer) return "";
+    return "Last edited by " + aboutEditorName(answer.edited_by) + " · " + aboutWhen(answer.edited_at);
+  }
+  function aboutHasAnswer(q) {
+    return !!(q.answer && String(q.answer.markdown || "").trim());
+  }
+  function aboutExportQuestions(data, includeArchived) {
+    const all = [];
+    (data.sections || []).forEach(function (section) {
+      (section.questions || []).forEach(function (q) { all.push(q); });
+    });
+    if (includeArchived) (data.archived || []).forEach(function (q) { all.push(Object.assign({ archived: true }, q)); });
+    all.sort(function (a, b) { return a.sort_order - b.sort_order; });
+    return all;
+  }
+  function aboutMarkdown(data, includeArchived) {
+    const lines = [];
+    let section = null;
+    aboutExportQuestions(data, includeArchived).forEach(function (q) {
+      if (q.section !== section) {
+        section = q.section;
+        lines.push("## " + section, "");
+      }
+      lines.push("### " + q.prompt, "");
+      if (q.hint) lines.push("*" + q.hint + "*", "");
+      if (aboutHasAnswer(q)) {
+        lines.push(String(q.answer.markdown).replace(/\s+$/, ""), "", "*" + aboutEditedLine(q.answer) + "*", "");
+      }
+    });
+    return lines.join("\n").replace(/\n*$/, "\n");
+  }
+  function aboutJson(data, includeArchived) {
+    const questions = aboutExportQuestions(data, includeArchived);
+    return JSON.stringify({
+      questions: questions.map(function (q) {
+        return {
+          id: q.id, section: q.section, prompt: q.prompt, hint: q.hint || null,
+          sort_order: q.sort_order, scope: q.scope, origin: q.origin, archived: !!q.archived,
+        };
+      }),
+      answers: questions.filter(aboutHasAnswer).map(function (q) {
+        return {
+          question_id: q.id, markdown: q.answer.markdown,
+          edited_by: q.answer.edited_by, edited_at: q.answer.edited_at,
+        };
+      }),
+    }, null, 2) + "\n";
+  }
+  function aboutDownload(filename, text, type) {
+    const blob = new Blob([text], { type: type });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+
+  function AboutEditor(props) {
+    const initial = (props.question.answer && props.question.answer.markdown) || "";
+    const [value, setValue] = React.useState(initial);
+    const [Editor, setEditor] = React.useState(null);
+    const [editorError, setEditorError] = React.useState("");
+    const [status, setStatus] = React.useState("");
+    const valueRef = React.useRef(initial);
+    const savedRef = React.useRef(initial);
+    const timer = React.useRef(null);
+    const closing = React.useRef(false);
+    function persist(md) {
+      if (!String(md || "").trim() || md === savedRef.current) return Promise.resolve(true);
+      setStatus("Saving…");
+      return api("/about/answers/" + props.question.id, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content_markdown: md, mode: "replace" }),
+      }).then(function () { savedRef.current = md; setStatus("Saved"); return true; })
+        .catch(function (x) { setStatus(""); props.onError(x.message); return false; });
+    }
+    function schedule(md) {
+      valueRef.current = md;
+      setValue(md);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(function () { persist(md); }, 700);
+    }
+    React.useEffect(function () {
+      let alive = true;
+      loadEditor().then(function (E) {
+        if (!alive) return;
+        try { setEditor(function () { return E.createEditor(React); }); }
+        catch (x) { setEditorError(x.message); }
+      }).catch(function (x) { if (alive) setEditorError(x.message); });
+      return function () {
+        alive = false;
+        clearTimeout(timer.current);
+        if (!closing.current) persist(valueRef.current);
+      };
+    }, []);
+    function done() {
+      closing.current = true;
+      clearTimeout(timer.current);
+      persist(valueRef.current).then(function (ok) { if (ok !== false) props.onClose(); });
+    }
+    return h("div", { className: "space-y-2" },
+      editorError || !Editor
+        ? h("textarea", {
+            className: inputCls + " metis-about-answer", rows: 8, value: value, autoFocus: true,
+            placeholder: "Write in Markdown. This saves as you go.",
+            onChange: function (e) { schedule(e.target.value); },
+          })
+        : h("div", { className: "metis-doc border", style: { minHeight: "10rem", padding: "1rem" } },
+            h(Editor, {
+              getValue: function () { return valueRef.current; },
+              onChange: schedule, uploadImage: uploadImageForNote,
+            })),
+      h("div", { className: "flex gap-2 items-center" },
+        h("button", { className: primaryCls, type: "button", onClick: done }, "Done"),
+        status ? h("span", { className: "text-xs text-muted-foreground" }, status) : null));
+  }
+
+  function AboutQuestion(props) {
+    const q = props.question;
+    const [editing, setEditing] = React.useState(false);
+    const [fields, setFields] = React.useState(null);
+    function patch(body) {
+      return api("/about/questions/" + q.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }).then(function () { props.onChanged(); }).catch(function (x) { props.onError(x.message); });
+    }
+    function saveFields() {
+      const current = fields || { prompt: q.prompt, hint: q.hint || "", section: q.section, scope: q.scope };
+      patch({
+        prompt: current.prompt, hint: current.hint, section: current.section, scope: current.scope,
+      }).then(function () { setFields(null); });
+    }
+    const manageFields = props.manage ? (fields || {
+      prompt: q.prompt, hint: q.hint || "", section: q.section, scope: q.scope,
+    }) : null;
+    function setField(key, value) {
+      const next = Object.assign({}, manageFields);
+      next[key] = value;
+      setFields(next);
+    }
+    return h("div", { className: "rounded-md border p-3 space-y-2", "data-about-question": q.id },
+      props.manage ? h("div", { className: "space-y-2" },
+        h("input", {
+          className: inputCls, "data-about-prompt": "1", value: manageFields.prompt,
+          onChange: function (e) { setField("prompt", e.target.value); },
+        }),
+        h("input", {
+          className: inputCls, value: manageFields.hint, placeholder: "Hint",
+          onChange: function (e) { setField("hint", e.target.value); },
+        }),
+        h("div", { className: "flex gap-2 flex-wrap" },
+          h("input", {
+            className: inputCls, style: { flex: 1 }, value: manageFields.section,
+            onChange: function (e) { setField("section", e.target.value); },
+          }),
+          h("select", {
+            className: inputCls, style: { maxWidth: "9rem" }, value: manageFields.scope,
+            onChange: function (e) { setField("scope", e.target.value); },
+          }, h("option", { value: "PERSONAL" }, "Personal"), h("option", { value: "WORK" }, "Work"))),
+        h("div", { className: "flex gap-2 flex-wrap" },
+          h("button", { className: primaryCls, type: "button", onClick: saveFields }, "Save question"),
+          h("button", { className: btnCls, type: "button", disabled: props.index === 0, onClick: function () { props.onMove(-1); } }, "Up"),
+          h("button", { className: btnCls, type: "button", disabled: props.index === props.last, onClick: function () { props.onMove(1); } }, "Down"),
+          h("button", { className: btnCls, type: "button", onClick: function () { patch({ archived: true }); } }, "Archive")))
+        : h("div", { className: "text-sm font-medium" }, q.prompt,
+            q.scope === "WORK" ? h("span", { className: "metis-badge", style: { marginLeft: ".4rem" } }, "work") : null),
+      q.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, q.hint) : null,
+      editing ? h(AboutEditor, {
+        question: q, onClose: function () { setEditing(false); props.onChanged(); }, onError: props.onError,
+      }) : h("div", { className: "space-y-1" },
+        aboutHasAnswer(q) ? h(BriefMarkdown, { text: q.answer.markdown }) : null,
+        aboutHasAnswer(q) ? h("div", { className: "text-xs text-muted-foreground" }, aboutEditedLine(q.answer)) : null,
+        h("button", {
+          className: btnCls, type: "button", onClick: function () { setEditing(true); },
+        }, aboutHasAnswer(q) ? "Edit" : "Answer")));
+  }
+
+  function About() {
+    const [data, setData] = React.useState(null);
+    const [filter, setFilter] = React.useState("all");
+    const [manage, setManage] = React.useState(false);
+    const [includeArchived, setIncludeArchived] = React.useState(false);
+    const [msg, setMsg] = React.useState("");
+    const [err, setErr] = React.useState(false);
+    const [drafts, setDrafts] = React.useState({});
+    function say(text, isErr) { setMsg(text); setErr(!!isErr); }
+    function load() {
+      api("/about").then(function (d) { setData(d); }).catch(function (x) { say(x.message, true); });
+    }
+    React.useEffect(load, []);
+    if (!data) {
+      return h("div", { className: "space-y-3" },
+        h("h2", { className: "text-lg font-semibold" }, "About"),
+        err ? h(Notice, { text: msg, error: true }) : h("p", { className: "text-sm text-muted-foreground" }, "Loading…"));
+    }
+    const active = [];
+    (data.sections || []).forEach(function (section) {
+      (section.questions || []).forEach(function (q) { active.push(q); });
+    });
+    const indexOf = {};
+    active.forEach(function (q, i) { indexOf[q.id] = i; });
+    function shown(q) {
+      if (filter === "answered") return aboutHasAnswer(q);
+      if (filter === "unanswered") return !aboutHasAnswer(q);
+      return true;
+    }
+    function move(id, delta) {
+      const ids = active.map(function (q) { return q.id; });
+      const i = ids.indexOf(id);
+      const j = i + delta;
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      const next = ids.slice();
+      const swap = next[i];
+      next[i] = next[j];
+      next[j] = swap;
+      post("/about/questions/reorder", { ids: next }).then(load).catch(function (x) { say(x.message, true); });
+    }
+    function addQuestion(section, scope) {
+      const draft = drafts[section] || { prompt: "", hint: "", scope: scope || "PERSONAL" };
+      post("/about/questions", {
+        prompt: draft.prompt, hint: draft.hint, section: section, scope: draft.scope,
+      }).then(function () {
+        const cleared = Object.assign({}, drafts);
+        cleared[section] = { prompt: "", hint: "", scope: draft.scope };
+        setDrafts(cleared);
+        load();
+      }).catch(function (x) { say(x.message, true); });
+    }
+    const filters = [["all", "All"], ["unanswered", "Unanswered"], ["answered", "Answered"]];
+    return h("div", { className: "space-y-4" },
+      h("div", { className: "metis-tasks-toolbar" },
+        h("div", { className: "flex items-baseline gap-2" },
+          h("h2", { className: "text-lg font-semibold" }, "About"),
+          h("span", { className: "text-xs text-muted-foreground" }, data.answered + " of " + data.total + " answered")),
+        h("div", { className: "metis-toolbar-actions" },
+          filters.map(function (item) {
+            return h("button", {
+              key: item[0], type: "button", onClick: function () { setFilter(item[0]); },
+              className: "metis-view-chip" + (filter === item[0] ? " active" : ""),
+            }, item[1]);
+          }),
+          h("button", { className: btnCls, type: "button", onClick: function () { aboutDownload("about-me.md", aboutMarkdown(data, includeArchived), "text/markdown"); } }, "Export Markdown"),
+          h("button", { className: btnCls, type: "button", onClick: function () { aboutDownload("about-me.json", aboutJson(data, includeArchived), "application/json"); } }, "Export JSON"),
+          h("label", { className: "flex items-center gap-1 text-sm" },
+            h("input", { type: "checkbox", checked: includeArchived, onChange: function (e) { setIncludeArchived(e.target.checked); } }),
+            "Include archived"),
+          h("button", {
+            className: manage ? primaryCls : btnCls, type: "button", onClick: function () { setManage(!manage); },
+          }, manage ? "Done managing" : "Manage questions"))),
+      h(Notice, { text: msg, error: err }),
+      (data.sections || []).map(function (section) {
+        const visible = (section.questions || []).filter(shown);
+        if (!visible.length && !manage) return null;
+        const draft = drafts[section.name] || { prompt: "", hint: "", scope: (section.questions[0] && section.questions[0].scope) || "PERSONAL" };
+        return h("details", { key: section.name, open: true, className: "space-y-2" },
+          h("summary", { className: "text-sm font-medium", style: { cursor: "pointer" } },
+            section.name + " (" + section.answered + " of " + section.total + ")"),
+          h("div", { className: "space-y-2 mt-2" },
+            visible.map(function (q) {
+              return h(AboutQuestion, {
+                key: q.id, question: q, manage: manage, index: indexOf[q.id], last: active.length - 1,
+                onChanged: load, onError: function (text) { say(text, true); },
+                onMove: function (delta) { move(q.id, delta); },
+              });
+            }),
+            manage ? h("form", {
+              className: "rounded-md border border-dashed p-3 space-y-2",
+              onSubmit: function (e) { e.preventDefault(); addQuestion(section.name, draft.scope); },
+            },
+              h("div", { className: "text-xs text-muted-foreground" }, "Add a question to this section"),
+              h("input", {
+                className: inputCls, placeholder: "New question", value: draft.prompt,
+                onChange: function (e) {
+                  const next = Object.assign({}, drafts);
+                  next[section.name] = Object.assign({}, draft, { prompt: e.target.value });
+                  setDrafts(next);
+                },
+              }),
+              h("div", { className: "flex gap-2" },
+                h("input", {
+                  className: inputCls, placeholder: "Hint (optional)", value: draft.hint,
+                  onChange: function (e) {
+                    const next = Object.assign({}, drafts);
+                    next[section.name] = Object.assign({}, draft, { hint: e.target.value });
+                    setDrafts(next);
+                  },
+                }),
+                h("button", { className: primaryCls, type: "submit" }, "Add question"))) : null));
+      }),
+      (data.archived || []).length ? h("details", { className: "rounded-md border p-3" },
+        h("summary", { className: "text-sm font-medium", style: { cursor: "pointer" } },
+          "Archived (" + data.archived.length + ")"),
+        h("div", { className: "space-y-2 mt-2" }, data.archived.map(function (q) {
+          return h("div", { key: q.id, className: "rounded-md border p-3 space-y-1" },
+            h("div", { className: "text-sm font-medium" }, q.prompt),
+            q.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, q.hint) : null,
+            aboutHasAnswer(q) ? h(BriefMarkdown, { text: q.answer.markdown }) : null,
+            h("button", {
+              className: btnCls, type: "button",
+              onClick: function () {
+                api("/about/questions/" + q.id, {
+                  method: "PATCH", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ archived: false }),
+                }).then(load).catch(function (x) { say(x.message, true); });
+              },
+            }, "Restore"));
+        }))) : null);
+  }
+
 
   function Memories() {
     const [data, setData] = React.useState({ total: 0, memories: [] });
@@ -396,8 +941,8 @@
             placeholder: new Date().toISOString().slice(0, 10), onChange: function (e) { setF("when", e.target.value); } })),
           h(Field, { label: "People (comma separated names)" }, h("input", { className: inputCls, value: form.people,
             onChange: function (e) { setF("people", e.target.value); } })),
-          h(Field, { label: "Tags" }, h("input", { className: inputCls, value: form.tags,
-            onChange: function (e) { setF("tags", e.target.value); } }))),
+          h(Field, { label: "Tags" }, h(TagPicker, { value: form.tags,
+            onChange: function (v) { setF("tags", v); } }))),
         h("textarea", { className: inputCls, style: { minHeight: "4rem" }, value: form.description, placeholder: "Details (optional)",
           onChange: function (e) { setF("description", e.target.value); } }),
         h("div", { className: "flex items-center gap-3" },
@@ -477,6 +1022,86 @@
           style: { marginLeft: "auto", color: "#ef4444" }, onClick: discard }, "🗑 Delete")));
   }
 
+  // Grooming (tags / references): Merge into X · Keep both · Dismiss. Decisions go through
+  // the harness (grooming_decide) so every merge is aliased, audited and reversible.
+  const GROOM_KINDS = [["", "All"], ["TAG_MERGE", "Tag merges"], ["TAG_TYPO", "Typos"], ["PROJECT_REF", "Project refs"],
+                       ["TITLE", "Title-like tags"], ["ENTITY_ALIAS", "Entity aliases"]];
+  function GroomingCard(props) {
+    const s = props.s; const p = s.payload || {};
+    const members = p.members || [];
+    const uses = p.uses || {};
+    const [into, setInto] = React.useState(p.canonical || members[0] || "");
+    const [busy, setBusy] = React.useState(false);
+    function decide(decision) {
+      setBusy(true);
+      const body = { decision: decision };
+      if (decision === "merge" && into && (s.kind === "TAG_MERGE" || s.kind === "TAG_TYPO" || s.kind === "TITLE")) body.into = into;
+      post("/grooming/" + s.id + "/decide", body)
+        .then(function () {
+          props.onDone(decision === "merge" ? (s.kind === "ENTITY_ALIAS" ? "Alias accepted." : s.kind === "PROJECT_REF" ? "Tasks linked." : "Merged into " + into + ".")
+            : decision === "keep" ? "Kept both." : "Dismissed.");
+        })
+        .catch(function (x) { setBusy(false); props.onError(x.message); });
+    }
+    const tagKinds = s.kind === "TAG_MERGE" || s.kind === "TAG_TYPO" || s.kind === "TITLE";
+    const chips = members.map(function (m) {
+      return h("span", { key: m, className: "metis-badge tag" }, m + (uses[m] != null ? " · " + uses[m] : ""));
+    });
+    let merge = null;
+    if (tagKinds && members.length > 1) {
+      const choices = s.kind === "TITLE" ? members.slice(1) : members;
+      merge = h("span", { className: "flex gap-2 items-center" },
+        choices.length > 1 ? h("select", { className: "rounded-md border px-2 py-1 text-sm bg-background", value: into, disabled: busy,
+          "aria-label": "Merge into", onChange: function (e) { setInto(e.target.value); } },
+          choices.map(function (m) { return h("option", { key: m, value: m }, m); })) : null,
+        h("button", { className: primaryCls, type: "button", disabled: busy || !into, onClick: function () { decide("merge"); } }, "Merge into " + (into || "…")));
+    } else if (s.kind === "ENTITY_ALIAS") {
+      merge = h("button", { className: primaryCls, type: "button", disabled: busy, onClick: function () { decide("merge"); } }, "Merge into " + (p.canonical_name || "canonical"));
+    } else if (s.kind === "PROJECT_REF") {
+      merge = h("button", { className: primaryCls, type: "button", disabled: busy, onClick: function () { decide("merge"); } }, "Link to " + (p.project_title || "project"));
+    }
+    return h("div", { className: "rounded-md border p-3 space-y-2" + (busy ? " opacity-60" : "") },
+      h("div", { className: "text-sm" }, s.title),
+      chips.length ? h("div", { className: "metis-row-badges", style: { marginTop: 0 } }, chips) : null,
+      s.kind === "ENTITY_ALIAS" ? h("div", { className: "text-xs text-muted-foreground" },
+        (p.method || "") + (p.confidence != null ? " · " + Math.round(p.confidence * 100) + "% sure" : "")) : null,
+      p.reason ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, p.reason) : null,
+      h("div", { className: "flex gap-2 flex-wrap items-center" },
+        merge,
+        h("button", { className: btnCls, type: "button", disabled: busy, onClick: function () { decide("keep"); } }, "Keep both"),
+        h("button", { className: btnCls, type: "button", disabled: busy, onClick: function () { decide("dismiss"); } }, "Dismiss")));
+  }
+
+  function GroomingSection(props) {
+    const [kind, setKind] = React.useState("");
+    const [data, setData] = React.useState(null);
+    const [limit, setLimit] = React.useState(25);
+    function load() {
+      api("/grooming?limit=" + limit + (kind ? "&kind=" + kind : ""))
+        .then(setData).catch(function (x) { props.onError(x.message); });
+    }
+    React.useEffect(load, [kind, limit]);
+    const counts = (data && data.counts) || {};
+    const total = Object.keys(counts).reduce(function (a, k) { return a + (counts[k] || 0); }, 0);
+    const list = (data && data.suggestions) || [];
+    const shownTotal = kind ? (counts[kind] || 0) : total;
+    function done(t) { props.onDone(t); load(); }
+    return h("div", { className: "rounded-lg border p-4 space-y-3" },
+      h("div", { className: "flex items-baseline gap-2 flex-wrap" },
+        h("span", { className: "text-sm font-medium" }, "Grooming"),
+        h("span", { className: "text-xs text-muted-foreground" }, data ? total + " to review" + (shownTotal > list.length ? " · showing " + list.length : "") : "loading…")),
+      h("div", { className: "flex gap-2 flex-wrap" },
+        GROOM_KINDS.map(function (k) {
+          const n = k[0] ? (counts[k[0]] || 0) : total;
+          return h("button", { key: k[0] || "all", type: "button", className: "rounded-md border px-2 py-1 text-xs" + (kind === k[0] ? " bg-muted font-medium" : ""),
+            onClick: function () { setKind(k[0]); setLimit(25); } }, k[1] + " (" + n + ")");
+        })),
+      list.length
+        ? list.map(function (s) { return h(GroomingCard, { key: s.id, s: s, onDone: done, onError: props.onError }); })
+        : h("p", { className: "text-xs text-muted-foreground" }, data ? "Nothing to groom." : ""),
+      shownTotal > list.length ? h("button", { className: btnCls, type: "button", onClick: function () { setLimit(limit + 25); } }, "Show more") : null);
+  }
+
   function EngineCard(props) {
     const row = props.row;
     const [engine, setEngine] = React.useState("");
@@ -520,7 +1145,7 @@
         setEngines({ proposals: d.proposals || [], engines: d.engines || [] });
       }).catch(function () { setEngines({ proposals: [], engines: [] }); });
       api("/memories?status=SUGGESTED&limit=25").then(setMems).catch(function (x) { say(x.message, true); });
-      api("/areas").then(function (d) { setQueues(queueIndex(d.areas || []).list); }).catch(function () {});
+      api("/engines").then(function (d) { setQueues(queueIndex(d.engines || []).list); }).catch(function () {});
       props.onCounts && props.onCounts();
     }
     React.useEffect(load, []);
@@ -573,7 +1198,8 @@
           ? mems.memories.map(function (m) {
               return h(MemoryRow, { key: m.id, m: m, showSource: true, onChanged: changed, onError: function (t) { say(t, true); } });
             })
-          : h("p", { className: "text-xs text-muted-foreground" }, "No suggestions waiting.")));
+          : h("p", { className: "text-xs text-muted-foreground" }, "No suggestions waiting.")),
+      h(GroomingSection, { onDone: function (t) { say(t); props.onCounts && props.onCounts(); }, onError: function (t) { say(t, true); } }));
   }
 
   // ---------------------------------------------------------------- Today
@@ -584,6 +1210,9 @@
     const [recs, setRecs] = React.useState(null);
     const [msg, setMsg] = React.useState("");
     const [err, setErr] = React.useState(false);
+    const [uploading, setUploading] = React.useState(null);
+    const [drag, setDrag] = React.useState(false);
+    const fileRef = React.useRef(null);
 
     function load() {
       api("/today").then(function (d) { setCounts(d.counts || {}); }).catch(function () {});
@@ -600,6 +1229,26 @@
         .then(function () { setText(""); say("Captured to inbox."); load(); props.onChanged && props.onChanged(); })
         .catch(function (x) { say(x.message, true); });
     }
+    // Files go to the inbox the same way the Android share sheet sends them (capture_file).
+    function uploadToInbox(files) {
+      if (!files || !files.length || uploading) return;
+      const note = text.trim();
+      say("");
+      uploadEach("/inbox/upload", files, { text: note || null }, function (f, i, total, pct) {
+        setUploading((total > 1 ? "(" + (i + 1) + "/" + total + ") " : "") + f.name + " — " + Math.round(pct * 100) + "%");
+      })
+        .then(function (replies) {
+          setUploading(null);
+          if (note) setText("");
+          const dup = replies.filter(function (r) { return r.duplicate; }).length;
+          const fresh = replies.length - dup;
+          say((fresh ? "Uploaded " + fresh + " file" + (fresh > 1 ? "s" : "") + " to the inbox." : "") +
+              (dup ? (fresh ? " " : "") + dup + " already captured earlier (same file), so not added again." : ""));
+          load(); props.onChanged && props.onChanged();
+        })
+        .catch(function (x) { setUploading(null); say(x.message, true); load(); });
+    }
+    function pickFiles(e) { const f = e.target.files; uploadToInbox(f); e.target.value = ""; }
     function convert(id) {
       post("/inbox/" + id + "/convert", {})
         .then(function (d) { say('Created task "' + (d.title || "") + '".'); load(); props.onChanged && props.onChanged(); })
@@ -626,12 +1275,20 @@
           h("div", { className: "text-2xl font-semibold" }, kv[1] == null ? "—" : String(kv[1])),
           h("div", { className: "text-xs text-muted-foreground mt-1" }, kv[0]));
       })),
-      h("div", { className: "rounded-lg border p-4" },
+      h("div", Object.assign({ className: "rounded-lg border p-4", style: drag ? dropOn : null }, dropProps(setDrag, uploadToInbox)),
         h("div", { className: "text-sm font-medium mb-2" }, "Quick capture"),
         h("form", { onSubmit: doCapture, className: "flex gap-2" },
           h("input", { className: inputCls, value: text, placeholder: "Anything on your mind…",
             onChange: function (e) { setText(e.target.value); } }),
-          h("button", { className: primaryCls, type: "submit" }, "Capture"))),
+          h("button", { className: primaryCls, type: "submit" }, "Capture"),
+          h("button", { className: btnCls, type: "button", disabled: !!uploading, title: "Upload files to the inbox (150 MB max each)",
+            onClick: function () { fileRef.current && fileRef.current.click(); } }, "Upload"),
+          h("input", { ref: fileRef, type: "file", multiple: true, style: { display: "none" }, onChange: pickFiles })),
+        h("div", { className: "text-xs text-muted-foreground mt-2" },
+          uploading ? "Uploading " + uploading
+            : "Upload sends files to the inbox like the Android share sheet" +
+              (window.matchMedia && window.matchMedia("(pointer:fine)").matches ? "; you can also drop files on this box" : "") +
+              ". Text in the box above is saved with the file.")),
       h("div", { className: "rounded-lg border p-4" },
         h("div", { className: "flex items-center justify-between mb-2" },
           h("span", { className: "text-sm font-medium" }, "Inbox"),
@@ -646,7 +1303,11 @@
         inbox.length
           ? h("div", { className: "space-y-2" }, inbox.map(function (i) {
               return h("div", { key: i.id, className: "flex items-center justify-between gap-3 rounded-md border p-2" },
-                h("span", { className: "text-sm" }, i.captured_text),
+                h("span", { className: "text-sm", style: { minWidth: 0, wordBreak: "break-word" } }, i.captured_text,
+                  i.attachment ? h("span", { className: "block text-xs mt-1" },
+                    h("a", { className: "underline", href: API + "/inbox/" + i.id + "/file" + (/^image\/(png|jpeg|gif|webp)$|^text\/|^application\/pdf$/.test(i.attachment.content_type || "") ? "?inline=1" : ""),
+                      target: "_blank", rel: "noopener" }, "📎 " + (i.attachment.filename || "file")),
+                    i.attachment.size ? " · " + fmtSize(i.attachment.size) : "") : null),
                 h("span", { className: "flex gap-2 shrink-0" },
                   h("button", { className: primaryCls, type: "button", onClick: function () { convert(i.id); } }, "Turn into task"),
                   h("button", { className: btnCls, type: "button", onClick: function () { review(i.id); } }, "Reviewed")));
@@ -695,6 +1356,7 @@
     const [projects, setProjects] = React.useState([]);
     const [persons, setPersons] = React.useState([]);
     const [areas, setAreas] = React.useState([]);
+    const [engines, setEngines] = React.useState([]);
     const [queue, setQueue] = React.useState("");
     const [sel, setSel] = React.useState(null);
     const [creating, setCreating] = React.useState(false);
@@ -716,9 +1378,11 @@
       api("/projects").then(function (d) { setProjects(d.projects || []); }).catch(function () {});
       api("/people").then(function (d) { setPersons(d.people || []); }).catch(function () {});
       api("/areas").then(function (d) { setAreas(d.areas || []); }).catch(function () {});
+      api("/engines").then(function (d) { setEngines(d.engines || []); }).catch(function () {});
     }
     React.useEffect(function () { load(); }, []);
     const qi = queueIndex(areas);
+    const engineIndex = queueIndex(engines);
     const queueId = queue && queue !== "none" ? queue : "";
 
     function switchView(newView) {
@@ -984,8 +1648,8 @@
           )
         ),
 
-        qi.list.length ? h("div", { className: "metis-views-bar" },
-          [["", "All engines"]].concat(qi.list.map(function (q) { return [q.id, q.path]; })).concat([["none", "No engine"]])
+        engineIndex.list.length ? h("div", { className: "metis-views-bar" },
+          [["", "All engines"]].concat(engineIndex.list.map(function (q) { return [q.id, q.path]; })).concat([["none", "No engine"]])
             .map(function (c) {
               return h("button", {
                 key: c[0] || "all", type: "button",
@@ -1078,12 +1742,15 @@
           projects.map(function (p) { return h("option", { key: p.id, value: p.id }, p.title); })
         )),
         h(Field, { label: "Engine" }, h(QueueSelect, {
-          queues: qi.list, value: form.area,
+          queues: engineIndex.list.concat(qi.list.filter(function (q) {
+            return form.area && q.id === form.area && !engineIndex.list.some(function (e) { return e.id === q.id; });
+          })),
+          value: form.area,
           onChange: function (v) { setForm(Object.assign({}, form, { area: v })); }
         })),
-        h(Field, { label: "Tags (comma separated)" }, h("input", {
-          className: inputCls, value: form.tags, placeholder: "work, urgent, finance",
-          onChange: function (e) { setForm(Object.assign({}, form, { tags: e.target.value })); }
+        h(Field, { label: "Tags" }, h(TagPicker, {
+          value: form.tags, placeholder: "Add tags… (type to search existing)",
+          onChange: function (v) { setForm(Object.assign({}, form, { tags: v })); }
         })),
         h("div", { className: "metis-fields" },
           h(Field, { label: "Waiting for" }, h("select", {
@@ -1168,6 +1835,132 @@
     } catch (x) {}
   }
   function lastDraftKey() { try { return localStorage.getItem(DRAFT_LAST); } catch (x) { return null; } }
+
+  // ------------------------------------------------------ note attachments
+  // Files attached to a saved knowledge document: stored in the capture S3 bucket, served back
+  // only through this session. Images show inline, text/CSV get a preview, the rest download.
+  function parseCsv(text, maxRows) {
+    const rows = []; let row = []; let cell = ""; let q = false;
+    const delim = text.indexOf("\t") >= 0 && text.indexOf(",") < 0 ? "\t" : ",";
+    for (let i = 0; i < text.length && rows.length < maxRows; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+        else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === delim) { row.push(cell); cell = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell); rows.push(row); row = []; cell = "";
+      } else cell += c;
+    }
+    if ((cell || row.length) && rows.length < maxRows) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+  function AttachmentPreview(props) {
+    const a = props.item; const p = props.preview;
+    if (p.error) return h("p", { className: "text-xs text-red-500" }, p.error);
+    if (p.text == null) return h("p", { className: "text-xs text-muted-foreground" }, "Loading preview…");
+    const isCsv = /\.(csv|tsv)$/i.test(a.filename) || /csv|tab-separated/.test(a.content_type);
+    const note = p.truncated ? h("p", { className: "text-xs text-muted-foreground" }, "Preview shows the first 64 KB. Download for the whole file.") : null;
+    if (isCsv) {
+      const rows = parseCsv(p.text, 51);
+      return h("div", { className: "space-y-1" },
+        h("div", { style: { overflow: "auto", maxHeight: "22rem", border: "1px solid rgba(127,127,127,.25)", borderRadius: ".4rem" } },
+          h("table", { style: { borderCollapse: "collapse", fontSize: ".75rem", width: "max-content", minWidth: "100%" } },
+            h("tbody", null, rows.map(function (r, i) {
+              return h("tr", { key: i, style: i === 0 ? { fontWeight: 600, background: "rgba(127,127,127,.1)" } : null },
+                r.map(function (c, j) { return h("td", { key: j, style: { border: "1px solid rgba(127,127,127,.2)", padding: ".2rem .45rem", whiteSpace: "nowrap" } }, c); }));
+            })))),
+        rows.length > 50 ? h("p", { className: "text-xs text-muted-foreground" }, "First 50 rows.") : null, note);
+    }
+    return h("div", { className: "space-y-1" },
+      h("pre", { style: { overflow: "auto", maxHeight: "22rem", fontSize: ".75rem", lineHeight: 1.45, padding: ".6rem .75rem", borderRadius: ".4rem", border: "1px solid rgba(127,127,127,.25)", background: "rgba(127,127,127,.06)", whiteSpace: "pre", margin: 0 } }, p.text),
+      note);
+  }
+  function Attachments(props) {
+    const id = props.documentId;
+    const [items, setItems] = React.useState(null);
+    const [msg, setMsg] = React.useState("");
+    const [err, setErr] = React.useState(false);
+    const [progress, setProgress] = React.useState(null);
+    const [drag, setDrag] = React.useState(false);
+    const [previews, setPreviews] = React.useState({});
+    const inputRef = React.useRef(null);
+    const idRef = React.useRef(id);
+    idRef.current = id;
+    function say(m, isErr) { setMsg(m); setErr(!!isErr); }
+    function rel(url) { return url.indexOf(API) === 0 ? url.slice(API.length) : url; }
+    function load() {
+      const want = id;
+      api("/note/" + want + "/attachments")
+        .then(function (d) { if (idRef.current === want) setItems(d.attachments || []); })
+        .catch(function (x) { if (idRef.current === want) { setItems([]); say(x.message, true); } });
+    }
+    React.useEffect(function () { setItems(null); setPreviews({}); say(""); load(); }, [id]);
+    function upload(files) {
+      if (!files || !files.length || progress) return;
+      const n = files.length;
+      say("");
+      uploadEach("/note/" + id + "/attachments", files, null, function (f, i, total, pct) {
+        setProgress((total > 1 ? "(" + (i + 1) + "/" + total + ") " : "") + f.name + " — " + Math.round(pct * 100) + "%");
+      })
+        .then(function () { setProgress(null); say("Attached " + n + " file" + (n > 1 ? "s" : "") + "."); load(); })
+        .catch(function (x) { setProgress(null); say(x.message, true); load(); });
+    }
+    function pick(e) { const f = e.target.files; upload(f); e.target.value = ""; }
+    function remove(a) {
+      if (!window.confirm('Remove "' + a.filename + '" from this note?\n\nIt disappears from the note; the stored file is kept, so it can be restored.')) return;
+      api("/note/" + id + "/attachments/" + a.id, { method: "DELETE" })
+        .then(function () { say('Removed "' + a.filename + '".'); load(); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function togglePreview(a) {
+      if (previews[a.id]) { const next = Object.assign({}, previews); delete next[a.id]; return setPreviews(next); }
+      setPreviews(Object.assign({}, previews, { [a.id]: {} }));
+      request(rel(a.preview_url))
+        .then(function (d) { setPreviews(function (p) { return Object.assign({}, p, { [a.id]: d }); }); })
+        .catch(function (x) { setPreviews(function (p) { return Object.assign({}, p, { [a.id]: { error: x.message } }); }); });
+    }
+    function copyLink(a) {
+      const md = a.kind === "image" ? "![" + a.filename + "](" + a.inline_url + ")" : "[" + a.filename + "](" + a.url + ")";
+      const ok = function () { say("Markdown link copied — paste it into the note body."); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(md).then(ok, function () { window.prompt("Copy this link:", md); });
+      else window.prompt("Copy this link:", md);
+    }
+    const smallBtn = "rounded-md border px-2 py-1 text-xs";
+    return h("div", Object.assign({ className: "space-y-2 rounded-lg border p-3", style: drag ? dropOn : null }, dropProps(setDrag, upload)),
+      h("div", { className: "flex items-center justify-between gap-2" },
+        h("span", { className: "text-sm font-medium" }, "Attachments" + (items && items.length ? " (" + items.length + ")" : "")),
+        h("span", { className: "flex gap-2 items-center" },
+          progress ? h("span", { className: "text-xs text-muted-foreground" }, "Uploading " + progress) : null,
+          h("button", { className: btnCls, type: "button", disabled: !!progress,
+            onClick: function () { inputRef.current && inputRef.current.click(); } }, "Attach files"),
+          h("input", { ref: inputRef, type: "file", multiple: true, style: { display: "none" }, onChange: pick }))),
+      items === null ? h("p", { className: "text-xs text-muted-foreground" }, "Loading attachments…")
+        : items.length === 0 ? h("p", { className: "text-xs text-muted-foreground" }, "No files yet. Use Attach files" + (window.matchMedia && window.matchMedia("(pointer:fine)").matches ? " or drop files here" : "") + " (150 MB max each).")
+        : h("div", { className: "space-y-2" }, items.map(function (a) {
+            const when = a.created_at ? new Date(a.created_at).toLocaleString() : "";
+            const openHref = a.inline_url || a.url;
+            return h("div", { key: a.id, className: "rounded-md border p-2 space-y-2" },
+              h("div", { className: "flex items-start justify-between gap-2", style: { flexWrap: "wrap" } },
+                h("div", { style: { minWidth: 0, flex: "1 1 12rem" } },
+                  h("a", { href: openHref, target: a.inline_url ? "_blank" : null, rel: "noopener",
+                    download: a.inline_url ? null : a.filename,
+                    className: "text-sm font-medium underline", style: { wordBreak: "break-all" } }, a.filename),
+                  h("div", { className: "text-xs text-muted-foreground" }, fmtSize(a.size) + (when ? " · uploaded " + when : ""))),
+                h("span", { className: "flex gap-1", style: { flexWrap: "wrap" } },
+                  a.preview_url ? h("button", { className: smallBtn, type: "button", onClick: function () { togglePreview(a); } }, previews[a.id] ? "Hide preview" : "Preview") : null,
+                  h("a", { className: smallBtn, href: a.url, download: a.filename }, "Download"),
+                  h("button", { className: smallBtn, type: "button", onClick: function () { copyLink(a); } }, "Copy link"),
+                  h("button", { className: smallBtn, type: "button", onClick: function () { remove(a); } }, "Delete"))),
+              a.kind === "image" ? h("a", { href: a.inline_url, target: "_blank", rel: "noopener" },
+                h("img", { src: a.inline_url, alt: a.filename, loading: "lazy",
+                  style: { maxWidth: "100%", maxHeight: "22rem", borderRadius: ".4rem", border: "1px solid rgba(127,127,127,.25)" } })) : null,
+              previews[a.id] ? h(AttachmentPreview, { item: a, preview: previews[a.id] }) : null);
+          })),
+      h(Notice, { text: msg, error: err }));
+  }
 
   function Knowledge() {
     const [notes, setNotes] = React.useState([]);
@@ -1371,8 +2164,8 @@
                       onChange: onBodyChange,
                       uploadImage: uploadImageForNote })
                   : h("p", { className: "metis-empty text-sm" }, "Loading editor…"),
-              h("input", { className: inputCls, value: draft.tags, placeholder: "tags, comma-separated",
-                onChange: function (e) { editMeta("tags", e.target.value); } }),
+              h(TagPicker, { value: draft.tags, placeholder: "Add tags… (type to search existing)",
+                onChange: function (v) { editMeta("tags", v); } }),
               h("div", { className: "metis-rule" }),
               h("div", { className: "metis-actions" },
                 h("button", { className: primaryCls, type: "button", onClick: save },
@@ -1387,7 +2180,9 @@
               dirty ? h("p", { className: "text-xs text-muted-foreground" },
                 "Unsaved changes are kept on this device until you save.") : null,
               !creating ? h("p", { className: "text-xs text-muted-foreground" },
-                "Editing the body re-derives chunks and clears this note's embeddings, so re-index it before semantic search finds it again.") : null)
+                "Editing the body re-derives chunks and clears this note's embeddings, so re-index it before semantic search finds it again.") : null,
+              !creating && openId ? h(Attachments, { documentId: openId })
+                : h("p", { className: "text-xs text-muted-foreground" }, "Create the note first, then attach files to it."))
           : h(React.Fragment, null,
               h("p", { className: "metis-empty" }, "Select a note, search, or create a new one."),
               h(Notice, { text: msg, error: err }))));
@@ -1856,6 +2651,7 @@
   // ---------------------------------------------------------------- Admin
   function Admin() {
     const [areas, setAreas] = React.useState([]);
+    const [engineRows, setEngineRows] = React.useState([]);
     const [projects, setProjects] = React.useState([]);
     const [tasks, setTasks] = React.useState([]);
     const [queueForm, setQueueForm] = React.useState({ name: "", parent: "", description: "", work: false });
@@ -1868,6 +2664,7 @@
 
     function load() {
       api("/areas").then(function (d) { setAreas(d.areas || []); }).catch(function () {});
+      api("/engines").then(function (d) { setEngineRows(d.engines || []); }).catch(function () {});
       api("/projects").then(function (d) { setProjects(d.projects || []); }).catch(function () {});
       api("/tasks").then(function (d) { setTasks(d.tasks || []); }).catch(function () {});
     }
@@ -1894,6 +2691,7 @@
         .catch(function (x) { say(x.message, true); });
     }
     const queues = queueIndex(areas).list;
+    const engineChoices = queueIndex(engineRows).list;
     function addProject(e) {
       e.preventDefault();
       post("/projects", { title: proj.title, area_id: proj.area || null })
@@ -1923,7 +2721,7 @@
         h("div", { className: "text-sm font-medium" }, "Engines"),
         h("p", { className: "text-xs text-muted-foreground" },
           "Every task can sit in one Life Engine. Sub-engines nest under a parent and take its scope; a task filed into a work engine becomes WORK. " +
-          "Triage reads each engine's description to decide where captures go."),
+          "Triage reads each engine's description to decide where captures go. Rows without a slug are older areas still waiting on a proposal; new filing uses the engine list."),
         queues.length ? h("div", { className: "space-y-1" }, queues.map(function (q) {
           if (editQueue && editQueue.id === q.id) {
             return h("div", { key: q.id, className: "rounded-md border p-2 space-y-2" },
@@ -1949,7 +2747,7 @@
         h("form", { onSubmit: addQueue, className: "metis-fields", style: { alignItems: "end" } },
           h(Field, { label: "New engine" }, h("input", { className: inputCls, value: queueForm.name, placeholder: "Name",
             onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { name: e.target.value })); } })),
-          h(Field, { label: "Inside" }, h(QueueSelect, { queues: queues, value: queueForm.parent, emptyLabel: "Top level",
+          h(Field, { label: "Inside" }, h(QueueSelect, { queues: engineChoices, value: queueForm.parent, emptyLabel: "Top level",
             onChange: function (v) { setQueueForm(Object.assign({}, queueForm, { parent: v })); } })),
           h(Field, { label: "Description (guides triage)" }, h("input", { className: inputCls, value: queueForm.description,
             onChange: function (e) { setQueueForm(Object.assign({}, queueForm, { description: e.target.value })); } })),
@@ -1963,7 +2761,7 @@
         h("form", { onSubmit: addProject, className: "space-y-2" },
           h("input", { className: inputCls, value: proj.title, placeholder: "Project title",
             onChange: function (e) { setProj(Object.assign({}, proj, { title: e.target.value })); } }),
-          h(QueueSelect, { queues: queues, value: proj.area, emptyLabel: "No engine",
+          h(QueueSelect, { queues: engineChoices, value: proj.area, emptyLabel: "No engine",
             onChange: function (v) { setProj(Object.assign({}, proj, { area: v })); } }),
           h("button", { className: primaryCls, type: "submit" }, "Add project")),
         h("div", { className: "text-xs text-muted-foreground" }, projects.length + " project(s)")),
@@ -2140,6 +2938,291 @@
             h("div", { className: "text-sm", style: { flex: 1 } }, c.description, badge(c)),
             h("div", { className: "text-sm", style: { minWidth: "5rem", textAlign: "right" } }, money(c.total, c.currency)));
         })) : null);
+  }
+
+
+  // ---------------------------------------------------------------- Activity
+  // Workouts, steps, sleep and weight. Quick log ("11 push-ups"), edit/delete, the steps goal
+  // that decides streak days, and the Samsung Health export upload (idempotent import).
+  const ACT_MAX_UPLOAD = 300 * 1024 * 1024;
+  function actMiles(m) { return m == null ? "" : (m / 1609.344).toFixed(m < 16093 ? 2 : 1) + " mi"; }
+  function actLb(kg) { return kg == null ? "" : (kg * 2.20462).toFixed(1) + " lb"; }
+  function actDur(s) {
+    if (!s) return "";
+    const m = Math.round(s / 60);
+    if (s < 120) return s + " s";
+    return m >= 60 ? Math.floor(m / 60) + " h " + (m % 60 ? (m % 60) + " min" : "") : m + " min";
+  }
+  function actSleep(min) { return min == null ? "—" : Math.floor(min / 60) + "h " + String(min % 60).padStart(2, "0") + "m"; }
+  function actAmount(a) {
+    return [a.sets && a.reps ? a.sets + " × " + a.reps : (a.reps ? a.reps + " reps" : null),
+      a.duration_s ? actDur(a.duration_s) : null, a.distance_m ? actMiles(a.distance_m) : null,
+      a.avg_hr ? a.avg_hr + " bpm" : null].filter(Boolean).join(" · ");
+  }
+  function actTodayISO() {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  }
+  function ActCard(props) {
+    return h("div", { className: "metis-pane", style: { minHeight: 0, padding: ".9rem 1rem", gap: ".25rem" } },
+      h("div", { className: "text-xs text-muted-foreground" }, props.title),
+      h("div", { className: "text-2xl font-semibold" }, props.value),
+      props.sub ? h("div", { className: "text-xs text-muted-foreground" }, props.sub) : null);
+  }
+  function ActStepsChart(props) {
+    const pts = props.points || [], goal = props.goal || 8000;
+    const max = Math.max(goal * 1.15, ...pts.map(function (p) { return p.steps || 0; }));
+    const W = 600, H = 140, bw = W / Math.max(pts.length, 1);
+    const y = function (v) { return H - (v / max) * (H - 10); };
+    return h("svg", { viewBox: "0 0 " + W + " " + (H + 16), style: { width: "100%", height: "auto" }, role: "img",
+      "aria-label": "Steps for the last 30 days" },
+      pts.map(function (p, i) {
+        const v = p.steps || 0;
+        return h("g", { key: p.date },
+          h("rect", { x: i * bw + 2, y: y(v), width: bw - 4, height: H - y(v), rx: 2,
+            fill: p.qualifies ? "rgba(34,197,94,.75)" : "rgba(127,127,127,.45)" },
+            h("title", null, p.date + ": " + (p.steps == null ? "no data" : p.steps.toLocaleString() + " steps" + (p.steps_source === "manual" ? " (manual)" : "")) +
+              (p.workouts ? " · " + p.workouts + " workout" + (p.workouts === 1 ? "" : "s") : ""))),
+          p.workouts ? h("circle", { cx: i * bw + bw / 2, cy: H + 8, r: 3, fill: "rgba(99,102,241,.9)" }) : null);
+      }),
+      h("line", { x1: 0, x2: W, y1: y(goal), y2: y(goal), stroke: "currentColor", strokeDasharray: "4 4", opacity: 0.5 }),
+      h("text", { x: W - 4, y: y(goal) - 4, textAnchor: "end", fontSize: 11, fill: "currentColor", opacity: 0.7 },
+        "goal " + goal.toLocaleString()));
+  }
+  function ActWeightChart(props) {
+    const pts = props.points || [];
+    if (pts.length < 2) return h("p", { className: "text-xs text-muted-foreground" },
+      pts.length ? "One weighing so far: " + actLb(pts[0].weight_kg) + " on " + shortDate(pts[0].date) + "." : "No weight yet: enter it above or import from Samsung Health.");
+    const vals = pts.map(function (p) { return p.weight_kg; });
+    const lo = Math.min.apply(null, vals) - 0.5, hi = Math.max.apply(null, vals) + 0.5;
+    const W = 600, H = 100;
+    const t0 = new Date(pts[0].date).getTime(), t1 = new Date(pts[pts.length - 1].date).getTime() || t0 + 1;
+    const xy = pts.map(function (p) {
+      return [((new Date(p.date).getTime() - t0) / Math.max(t1 - t0, 1)) * (W - 20) + 10, H - ((p.weight_kg - lo) / (hi - lo)) * (H - 10) - 5];
+    });
+    return h("svg", { viewBox: "0 0 " + W + " " + H, style: { width: "100%", height: "auto" }, role: "img", "aria-label": "Weight, last 90 days" },
+      h("polyline", { points: xy.map(function (p) { return p.join(","); }).join(" "), fill: "none", stroke: "rgba(99,102,241,.9)", strokeWidth: 2 }),
+      xy.map(function (p, i) { return h("circle", { key: i, cx: p[0], cy: p[1], r: 3, fill: "rgba(99,102,241,.9)" }, h("title", null, pts[i].date + ": " + actLb(pts[i].weight_kg) + (pts[i].source === "manual" ? " (manual)" : ""))); }));
+  }
+  function ActImportReport(props) {
+    const r = props.report;
+    if (!r) return null;
+    if (r.skipped) return h(Notice, { text: "Already imported " + (r.previous && r.previous.imported_at ? new Date(r.previous.imported_at).toLocaleString() : "") + ": this exact file was imported before, so nothing changed. Tick “import again” to re-apply it (still no duplicates)." });
+    const files = r.files || {};
+    const unknown = Object.keys(r.unknown_exercise_types || {});
+    const rejected = Object.keys(r.rejected_rows || {});
+    return h("div", { className: "text-xs space-y-1", "data-testid": "act-import-report" },
+      h("div", { className: "font-medium text-sm" }, "Imported " + (r.file || "") + (r.forced ? " (again)" : "")),
+      h("div", null, (r.workouts_added || 0) + " new workouts, " + (r.days_added || 0) + " new days" +
+        " (file had " + (r.workouts_in_file || 0) + " workouts over " + (r.days_in_file || 0) + " days" +
+        (r.first_day ? ", " + shortDate(r.first_day) + " – " + shortDate(r.last_day) : "") + "; existing rows updated, none duplicated)"),
+      h("div", { className: "text-muted-foreground" }, "Rows read: " + Object.keys(files).map(function (k) { return k.replace("_", " ") + " " + files[k]; }).join(", ")),
+      rejected.length ? h("div", { className: "text-muted-foreground" }, "Skipped unusable rows: " + rejected.map(function (k) { return k + " " + r.rejected_rows[k]; }).join(", ")) : null,
+      unknown.length ? h("div", null, "Unrecognised exercise type codes (saved as “other”): " + unknown.map(function (k) { return k + " ×" + r.unknown_exercise_types[k]; }).join(", ")) : null,
+      (r.unrecognised || []).length ? h("details", null,
+        h("summary", { style: { cursor: "pointer" } }, r.unrecognised.length + " file" + (r.unrecognised.length === 1 ? "" : "s") + " not used (not tracked yet)"),
+        h("div", { className: "text-muted-foreground", style: { maxHeight: "8rem", overflowY: "auto" } },
+          r.unrecognised.map(function (u) { return u.type; }).join(", "))) : null);
+  }
+  function actLbIn(x) { return x == null ? "" : String(Math.round(x * 10) / 10); }
+  // Manual steps / weight for one day (stored as the day's "manual" row; wins over Samsung imports).
+  function ActDaily(props) {
+    const [day, setDay] = React.useState(actTodayISO());
+    const [rec, setRec] = React.useState(null);
+    const [steps, setSteps] = React.useState("");
+    const [lb, setLb] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    function fill(r) { const mn = r.manual || {}; setRec(r); setSteps(mn.steps == null ? "" : String(mn.steps)); setLb(actLbIn(mn.weight_lb)); }
+    React.useEffect(function () {
+      let live = true; setRec(null);
+      api("/activity/daily?date=" + encodeURIComponent(day)).then(function (r) { if (live) fill(r); }).catch(function (e) { props.onError(e.message); });
+      return function () { live = false; };
+    }, [day, props.version]);
+    function save(e) {
+      if (e) e.preventDefault();
+      if (!rec) return;
+      const mn = rec.manual || {}, body = { date: day }, say = [];
+      const sv = steps.trim(), wv = lb.trim();
+      if (sv !== (mn.steps == null ? "" : String(mn.steps))) {
+        if (sv === "") { body.steps = null; say.push("clear the manual steps"); }
+        else { const n = Number(sv); if (!Number.isInteger(n) || n < 0 || n > 100000) { props.onError("Steps must be a whole number from 0 to 100,000"); return; }
+          body.steps = n; say.push(n.toLocaleString() + " steps"); }
+      }
+      if (wv !== actLbIn(mn.weight_lb)) {
+        if (wv === "") { body.weight_lb = null; say.push("clear the manual weight"); }
+        else { const w = Number(wv); if (!isFinite(w) || w < 50 || w > 700) { props.onError("Weight must be between 50 and 700 lb"); return; }
+          body.weight_lb = w; say.push(w + " lb"); }
+      }
+      if (!say.length) { props.onMessage("Nothing changed."); return; }
+      if (!window.confirm("Save for " + shortDate(day) + ": " + say.join(", ") + "?")) return;
+      setBusy(true);
+      api("/activity/daily", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then(function (r) { fill(r); props.onMessage("Saved " + shortDate(day) + ": " + say.join(", ") + "."); props.onSaved(); })
+        .catch(function (e2) { props.onError(e2.message); }).then(function () { setBusy(false); });
+    }
+    const mn = (rec && rec.manual) || {}, im = (rec && rec.imported) || {};
+    const hasManual = mn.steps != null || mn.weight_lb != null;
+    const imp = [im.steps != null ? im.steps.toLocaleString() + " steps" : null, im.weight_lb != null ? im.weight_lb.toFixed(1) + " lb" : null].filter(Boolean);
+    return h("form", { className: "metis-pane", style: { minHeight: 0 }, onSubmit: save, "data-testid": "act-daily" },
+      h("div", { className: "text-sm font-medium" }, "Steps & weight (manual entry)"),
+      h("div", { className: "flex items-center gap-2 flex-wrap" },
+        h("input", { className: btnCls, type: "date", value: day, max: actTodayISO(), "aria-label": "Date for steps and weight",
+          onChange: function (e) { const v = e.target.value || actTodayISO(); if (v <= actTodayISO()) setDay(v); } }),
+        h("input", { className: inputCls, style: { width: "8rem" }, type: "number", min: 0, max: 100000, step: 1, placeholder: "steps", value: steps,
+          "aria-label": "Steps (manual)", onChange: function (e) { setSteps(e.target.value); } }),
+        h("input", { className: inputCls, style: { width: "8rem" }, type: "number", min: 50, max: 700, step: 0.1, placeholder: "weight (lb)", value: lb,
+          "aria-label": "Weight in lb (manual)", onChange: function (e) { setLb(e.target.value); } }),
+        h("button", { className: primaryCls, type: "submit", disabled: !rec || busy }, "Save")),
+      h("p", { className: "text-xs text-muted-foreground" },
+        !rec ? "Loading…" : (hasManual ? "Manual entry saved for this day. " : "") +
+          (imp.length ? "Imported from Samsung Health: " + imp.join(" · ") + (hasManual ? " (manual wins)." : ".") : "Nothing imported for this day.") +
+          " A manual value overrides the import for that day; clear a field and save to go back to the imported value."));
+  }
+  function Activity() {
+    const [data, setData] = React.useState(null);
+    const [dailyVersion, setDailyVersion] = React.useState(0);
+    const [err, setErr] = React.useState("");
+    const [msg, setMsg] = React.useState("");
+    const [line, setLine] = React.useState("");
+    const [day, setDay] = React.useState(actTodayISO());
+    const [editing, setEditing] = React.useState(null);
+    const [goal, setGoal] = React.useState("");
+    const [upload, setUpload] = React.useState(null);
+    const [report, setReport] = React.useState(null);
+    const [force, setForce] = React.useState(false);
+    const [drag, setDrag] = React.useState(false);
+    const fileRef = React.useRef(null);
+    function load() {
+      setErr("");
+      return api("/activity/summary").then(function (d) { setData(d); setGoal(String(d.steps_goal)); setDailyVersion(function (v) { return v + 1; }); })
+        .catch(function (e) { setErr(e.message); });
+    }
+    React.useEffect(function () { load(); }, []);
+    function log(e) {
+      e.preventDefault();
+      if (!line.trim()) return;
+      setErr(""); setMsg("");
+      post("/activity/log", { text: line, activity_date: day }).then(function (r) {
+        setLine(""); setMsg("Logged " + r.label + (actAmount(r) ? ": " + actAmount(r) : "") + (r.activity_date !== actTodayISO() ? " on " + shortDate(r.activity_date) : ""));
+        load();
+      }).catch(function (e2) { setErr(e2.message); });
+    }
+    function saveEdit() {
+      const v = editing;
+      setErr("");
+      api("/activity/" + v.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        activity_type: v.activity_type, activity_date: v.activity_date, reps: v.reps === "" ? null : v.reps,
+        sets: v.sets === "" ? null : v.sets, duration_s: v.minutes === "" ? null : Math.round(parseFloat(v.minutes) * 60), notes: v.notes || null }) })
+        .then(function () { setEditing(null); setMsg("Saved."); load(); }).catch(function (e) { setErr(e.message); });
+    }
+    function remove(a) {
+      if (!window.confirm("Delete " + a.label + " (" + (actAmount(a) || "no amount") + ") on " + shortDate(a.activity_date) + "?")) return;
+      setErr("");
+      api("/activity/" + a.id, { method: "DELETE" }).then(function () { setMsg("Deleted."); load(); }).catch(function (e) { setErr(e.message); });
+    }
+    function saveGoal() {
+      const n = parseInt(goal, 10);
+      if (!n || n < 500 || n > 100000) { setErr("Steps goal must be between 500 and 100,000"); return; }
+      if (n === data.steps_goal) return;
+      if (!window.confirm("Change the daily steps goal from " + data.steps_goal.toLocaleString() + " to " + n.toLocaleString() + "? Streaks are recalculated with the new goal.")) return;
+      api("/activity/goal", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps_goal: n }) })
+        .then(function () { setMsg("Steps goal is now " + n.toLocaleString() + "."); load(); }).catch(function (e) { setErr(e.message); });
+    }
+    function sendZip(files) {
+      const f = files && files[0];
+      if (!f) return;
+      if (!/\.zip$/i.test(f.name)) { setErr("Choose the Samsung Health export .zip"); return; }
+      setErr(""); setReport(null); setUpload({ name: f.name, pct: 0 });
+      uploadFile("/activity/upload", f, { force: force ? "1" : null }, function (p) { setUpload({ name: f.name, pct: p }); }, ACT_MAX_UPLOAD)
+        .then(function (r) { setUpload(null); setReport(r); setForce(false); load(); })
+        .catch(function (e) { setUpload(null); setErr(e.message); })
+        .then(function () { if (fileRef.current) fileRef.current.value = ""; });
+    }
+    if (!data) return h("div", { className: "space-y-3" }, h("h2", { className: "text-lg font-semibold" }, "Activity"),
+      err ? h(Notice, { text: err, error: true }) : h("p", { className: "text-sm text-muted-foreground" }, "Loading…"));
+    const t = data.today || {}, m = t.metrics || {}, wk = data.week || {}, st = data.streak || {};
+    const weights = data.weight_90d || [];
+    const lastW = weights.length ? weights[weights.length - 1] : null;
+    const firstW = weights.length > 1 ? weights[0] : null;
+    const li = data.last_import;
+    return h("div", { className: "space-y-4", "data-testid": "activity-tab" },
+      h("div", { className: "flex items-center gap-2 flex-wrap" },
+        h("h2", { className: "text-lg font-semibold mr-2" }, "Activity"),
+        h("span", { className: "text-xs text-muted-foreground" }, new Date(data.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })),
+        h("button", { className: btnCls, type: "button", onClick: load }, "Refresh")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(10rem,1fr))", gap: ".75rem" } },
+        h(ActCard, { title: "Today", value: (t.activities || []).length + " workout" + ((t.activities || []).length === 1 ? "" : "s"),
+          sub: (m.steps != null ? m.steps.toLocaleString() + " / " + data.steps_goal.toLocaleString() + " steps" + (m.steps_source === "manual" ? " (manual)" : "") : "no steps yet") + " · sleep " + actSleep(m.sleep_minutes) }),
+        h(ActCard, { title: "This week (" + shortDate(wk.start) + " – " + shortDate(wk.end) + ")", value: (wk.active_days || 0) + " / 7 active days",
+          sub: (wk.workouts || 0) + " workouts" + (wk.steps_avg != null ? " · avg " + wk.steps_avg.toLocaleString() + " steps" : "") }),
+        h(ActCard, { title: "Streak", value: (st.current || 0) + " day" + (st.current === 1 ? "" : "s"),
+          sub: "best " + (st.best_365d || 0) + " · " + (t.qualifies ? "today counts ✓" : "today not yet") }),
+        h(ActCard, { title: "Weight", value: lastW ? actLb(lastW.weight_kg) : "—",
+          sub: lastW ? shortDate(lastW.date) + (lastW.source === "manual" ? " · manual" : "") + (firstW ? " · " + ((lastW.weight_kg - firstW.weight_kg) * 2.20462 >= 0 ? "+" : "") + ((lastW.weight_kg - firstW.weight_kg) * 2.20462).toFixed(1) + " lb in 90 days" : "") : "enter it below or import" })),
+      h("form", { className: "flex items-center gap-2 flex-wrap", onSubmit: log },
+        h("input", { className: inputCls, style: { flex: "1 1 16rem", width: "auto" }, value: line, placeholder: "Log a workout: 11 push-ups · 3x12 squats · ran 5k in 28 min · 45 min walk",
+          "aria-label": "Log a workout", onChange: function (e) { setLine(e.target.value); } }),
+        h("input", { className: btnCls, type: "date", value: day, max: actTodayISO(), "aria-label": "Workout date", onChange: function (e) { setDay(e.target.value || actTodayISO()); } }),
+        h("button", { className: primaryCls, type: "submit", disabled: !line.trim() }, "Log")),
+      h(ActDaily, { version: dailyVersion, onSaved: function () { load(); }, onError: function (t2) { setMsg(""); setErr(t2); }, onMessage: function (t2) { setErr(""); setMsg(t2); } }),
+      err ? h(Notice, { text: err, error: true }) : null,
+      msg ? h(Notice, { text: msg }) : null,
+      h("div", { className: "metis-pane", style: { minHeight: 0 } },
+        h("div", { className: "flex items-center justify-between" }, h("div", { className: "text-sm font-medium" }, "Steps, last 30 days"),
+          h("div", { className: "text-xs text-muted-foreground" }, "green = streak day (" + st.rule + ") · dot = workout")),
+        h(ActStepsChart, { points: data.steps_30d, goal: data.steps_goal })),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(18rem,1fr))", gap: ".75rem" } },
+        h("div", { className: "metis-task-table" },
+          h("div", { className: "metis-group-header" }, h("span", null, "Last 30 days by activity"), h("span", null, "sessions · total")),
+          (data.totals_30d || []).length ? data.totals_30d.map(function (r) {
+            return h("div", { key: r.activity_type, className: "metis-task-row", style: { cursor: "default" } },
+              h("div", { className: "text-sm font-medium", style: { flex: 1 } }, r.label),
+              h("div", { className: "text-sm text-muted-foreground" }, r.sessions + " · " + [r.reps ? r.reps.toLocaleString() + " reps" : null, r.duration_s ? actDur(r.duration_s) : null, r.distance_m ? actMiles(r.distance_m) : null].filter(Boolean).join(" · ")));
+          }) : h("div", { className: "metis-task-row text-sm text-muted-foreground", style: { cursor: "default" } }, "Nothing logged in the last 30 days.")),
+        h("div", { className: "metis-pane", style: { minHeight: 0 } }, h("div", { className: "text-sm font-medium" }, "Weight, last 90 days"), h(ActWeightChart, { points: weights }))),
+      h("div", { className: "metis-task-table" },
+        h("div", { className: "metis-group-header" }, "Recent workouts"),
+        (data.recent || []).length ? data.recent.map(function (a) {
+          if (editing && editing.id === a.id) {
+            const set = function (k) { return function (e) { const o = Object.assign({}, editing); o[k] = e.target.value; setEditing(o); }; };
+            return h("div", { key: a.id, className: "metis-task-row", style: { cursor: "default", flexWrap: "wrap", gap: ".4rem" } },
+              h("input", { className: inputCls, style: { width: "9rem" }, type: "date", value: editing.activity_date, onChange: set("activity_date"), "aria-label": "Date" }),
+              h("input", { className: inputCls, style: { width: "9rem" }, value: editing.activity_type, onChange: set("activity_type"), "aria-label": "Activity" }),
+              h("input", { className: inputCls, style: { width: "5rem" }, type: "number", min: 0, placeholder: "sets", value: editing.sets, onChange: set("sets"), "aria-label": "Sets" }),
+              h("input", { className: inputCls, style: { width: "5rem" }, type: "number", min: 0, placeholder: "reps", value: editing.reps, onChange: set("reps"), "aria-label": "Reps" }),
+              h("input", { className: inputCls, style: { width: "6rem" }, type: "number", min: 0, step: "any", placeholder: "minutes", value: editing.minutes, onChange: set("minutes"), "aria-label": "Minutes" }),
+              h("input", { className: inputCls, style: { flex: 1, minWidth: "8rem" }, placeholder: "notes", value: editing.notes, onChange: set("notes"), "aria-label": "Notes" }),
+              h("button", { className: primaryCls, type: "button", onClick: saveEdit }, "Save"),
+              h("button", { className: btnCls, type: "button", onClick: function () { setEditing(null); } }, "Cancel"));
+          }
+          return h("div", { key: a.id, className: "metis-task-row", style: { cursor: "default" } },
+            h("div", { className: "text-sm text-muted-foreground", style: { minWidth: "4.5rem" } }, shortDate(a.activity_date)),
+            h("div", { className: "text-sm font-medium", style: { minWidth: "8rem" } }, a.label),
+            h("div", { className: "text-sm", style: { flex: 1 } }, actAmount(a), a.notes ? h("span", { className: "text-xs text-muted-foreground" }, " — " + a.notes) : null),
+            a.source !== "manual" ? h("span", { className: "metis-badge" }, a.source === "samsung_health" ? "Samsung" : a.source) : null,
+            h("button", { className: "rounded-md border px-2 py-0.5 text-xs", type: "button", onClick: function () {
+              setEditing({ id: a.id, activity_type: a.activity_type, activity_date: a.activity_date, reps: a.reps == null ? "" : String(a.reps),
+                sets: a.sets == null ? "" : String(a.sets), minutes: a.duration_s ? String(Math.round(a.duration_s / 6) / 10) : "", notes: a.notes || "" });
+            } }, "Edit"),
+            h("button", { className: "rounded-md border px-2 py-0.5 text-xs", type: "button", onClick: function () { remove(a); } }, "Delete"));
+        }) : h("div", { className: "metis-task-row text-sm text-muted-foreground", style: { cursor: "default" } }, "No workouts yet. Log one above or upload a Samsung Health export.")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(18rem,1fr))", gap: ".75rem" } },
+        h("div", Object.assign({ className: "metis-pane", style: Object.assign({ minHeight: 0 }, drag ? dropOn : {}) }, dropProps(setDrag, sendZip)),
+          h("div", { className: "text-sm font-medium" }, "Samsung Health import"),
+          h("p", { className: "text-xs text-muted-foreground" }, "In Samsung Health: Settings → Download personal data. Upload or drop the .zip here; it is kept in the import folder and imported straight away. Re-uploading the same or an overlapping export never duplicates anything."),
+          h("div", { className: "flex items-center gap-2 flex-wrap" },
+            h("input", { ref: fileRef, type: "file", accept: ".zip,application/zip", "aria-label": "Samsung Health export zip", className: "text-sm",
+              disabled: !!upload, onChange: function (e) { sendZip(e.target.files); } }),
+            h("label", { className: "text-xs flex items-center gap-1" }, h("input", { type: "checkbox", checked: force, onChange: function (e) { setForce(e.target.checked); } }), "import again if already imported")),
+          upload ? h(Notice, { text: "Uploading " + upload.name + "… " + Math.round(upload.pct * 100) + "%" + (upload.pct >= 1 ? " (importing)" : "") }) : null,
+          h(ActImportReport, { report: report }),
+          li && !report ? h("p", { className: "text-xs text-muted-foreground" }, "Last import: " + li.file_name + ", " + new Date(li.imported_at).toLocaleString()) : null),
+        h("div", { className: "metis-pane", style: { minHeight: 0 } },
+          h("div", { className: "text-sm font-medium" }, "Daily steps goal"),
+          h("p", { className: "text-xs text-muted-foreground" }, "A day counts toward the streak if it has any workout, or at least this many steps."),
+          h("div", { className: "flex items-center gap-2" },
+            h("input", { className: inputCls, style: { width: "8rem" }, type: "number", min: 500, max: 100000, step: 500, value: goal, "aria-label": "Daily steps goal",
+              onChange: function (e) { setGoal(e.target.value); } }),
+            h("button", { className: btnCls, type: "button", disabled: String(data.steps_goal) === goal, onClick: saveGoal }, "Save goal")))));
   }
 
 
@@ -2380,331 +3463,6 @@
         })) : null);
   }
 
-  // ------------------------------------------------------------------ About
-  // Biographer questions. The catalog is data (seeded when this tab opens), and each answer
-  // is Markdown saved through the same service the agent uses. Export is client-side.
-  function aboutEditorName(id) {
-    if (!id || id === "dashboard") return "you";
-    if (id === "noodle") return "Noodle";
-    if (id === "assistant-mcp") return "Hermes";
-    return id;
-  }
-  function aboutWhen(iso) {
-    const when = new Date(iso);
-    return isNaN(when.getTime()) ? (iso || "") : when.toLocaleString();
-  }
-  function aboutEditedLine(answer) {
-    if (!answer) return "";
-    return "Last edited by " + aboutEditorName(answer.edited_by) + " · " + aboutWhen(answer.edited_at);
-  }
-  function aboutHasAnswer(q) {
-    return !!(q.answer && String(q.answer.markdown || "").trim());
-  }
-  function aboutExportQuestions(data, includeArchived) {
-    const all = [];
-    (data.sections || []).forEach(function (section) {
-      (section.questions || []).forEach(function (q) { all.push(q); });
-    });
-    if (includeArchived) (data.archived || []).forEach(function (q) { all.push(Object.assign({ archived: true }, q)); });
-    all.sort(function (a, b) { return a.sort_order - b.sort_order; });
-    return all;
-  }
-  function aboutMarkdown(data, includeArchived) {
-    const lines = [];
-    let section = null;
-    aboutExportQuestions(data, includeArchived).forEach(function (q) {
-      if (q.section !== section) {
-        section = q.section;
-        lines.push("## " + section, "");
-      }
-      lines.push("### " + q.prompt, "");
-      if (q.hint) lines.push("*" + q.hint + "*", "");
-      if (aboutHasAnswer(q)) {
-        lines.push(String(q.answer.markdown).replace(/\s+$/, ""), "", "*" + aboutEditedLine(q.answer) + "*", "");
-      }
-    });
-    return lines.join("\n").replace(/\n*$/, "\n");
-  }
-  function aboutJson(data, includeArchived) {
-    const questions = aboutExportQuestions(data, includeArchived);
-    return JSON.stringify({
-      questions: questions.map(function (q) {
-        return {
-          id: q.id, section: q.section, prompt: q.prompt, hint: q.hint || null,
-          sort_order: q.sort_order, scope: q.scope, origin: q.origin, archived: !!q.archived,
-        };
-      }),
-      answers: questions.filter(aboutHasAnswer).map(function (q) {
-        return {
-          question_id: q.id, markdown: q.answer.markdown,
-          edited_by: q.answer.edited_by, edited_at: q.answer.edited_at,
-        };
-      }),
-    }, null, 2) + "\n";
-  }
-  function aboutDownload(filename, text, type) {
-    const blob = new Blob([text], { type: type });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-  }
-
-  function AboutEditor(props) {
-    const initial = (props.question.answer && props.question.answer.markdown) || "";
-    const [value, setValue] = React.useState(initial);
-    const [Editor, setEditor] = React.useState(null);
-    const [editorError, setEditorError] = React.useState("");
-    const [status, setStatus] = React.useState("");
-    const valueRef = React.useRef(initial);
-    const savedRef = React.useRef(initial);
-    const timer = React.useRef(null);
-    const closing = React.useRef(false);
-    function persist(md) {
-      if (!String(md || "").trim() || md === savedRef.current) return Promise.resolve(true);
-      setStatus("Saving…");
-      return api("/about/answers/" + props.question.id, {
-        method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content_markdown: md, mode: "replace" }),
-      }).then(function () { savedRef.current = md; setStatus("Saved"); return true; })
-        .catch(function (x) { setStatus(""); props.onError(x.message); return false; });
-    }
-    function schedule(md) {
-      valueRef.current = md;
-      setValue(md);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(function () { persist(md); }, 700);
-    }
-    React.useEffect(function () {
-      let alive = true;
-      loadEditor().then(function (E) {
-        if (!alive) return;
-        try { setEditor(function () { return E.createEditor(React); }); }
-        catch (x) { setEditorError(x.message); }
-      }).catch(function (x) { if (alive) setEditorError(x.message); });
-      return function () {
-        alive = false;
-        clearTimeout(timer.current);
-        if (!closing.current) persist(valueRef.current);
-      };
-    }, []);
-    function done() {
-      closing.current = true;
-      clearTimeout(timer.current);
-      persist(valueRef.current).then(function (ok) { if (ok !== false) props.onClose(); });
-    }
-    return h("div", { className: "space-y-2" },
-      editorError || !Editor
-        ? h("textarea", {
-            className: inputCls + " metis-about-answer", rows: 8, value: value, autoFocus: true,
-            placeholder: "Write in Markdown. This saves as you go.",
-            onChange: function (e) { schedule(e.target.value); },
-          })
-        : h("div", { className: "metis-doc border", style: { minHeight: "10rem", padding: "1rem" } },
-            h(Editor, {
-              getValue: function () { return valueRef.current; },
-              onChange: schedule, uploadImage: uploadImageForNote,
-            })),
-      h("div", { className: "flex gap-2 items-center" },
-        h("button", { className: primaryCls, type: "button", onClick: done }, "Done"),
-        status ? h("span", { className: "text-xs text-muted-foreground" }, status) : null));
-  }
-
-  function AboutQuestion(props) {
-    const q = props.question;
-    const [editing, setEditing] = React.useState(false);
-    const [fields, setFields] = React.useState(null);
-    function patch(body) {
-      return api("/about/questions/" + q.id, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-      }).then(function () { props.onChanged(); }).catch(function (x) { props.onError(x.message); });
-    }
-    function saveFields() {
-      const current = fields || { prompt: q.prompt, hint: q.hint || "", section: q.section, scope: q.scope };
-      patch({
-        prompt: current.prompt, hint: current.hint, section: current.section, scope: current.scope,
-      }).then(function () { setFields(null); });
-    }
-    const manageFields = props.manage ? (fields || {
-      prompt: q.prompt, hint: q.hint || "", section: q.section, scope: q.scope,
-    }) : null;
-    function setField(key, value) {
-      const next = Object.assign({}, manageFields);
-      next[key] = value;
-      setFields(next);
-    }
-    return h("div", { className: "rounded-md border p-3 space-y-2", "data-about-question": q.id },
-      props.manage ? h("div", { className: "space-y-2" },
-        h("input", {
-          className: inputCls, "data-about-prompt": "1", value: manageFields.prompt,
-          onChange: function (e) { setField("prompt", e.target.value); },
-        }),
-        h("input", {
-          className: inputCls, value: manageFields.hint, placeholder: "Hint",
-          onChange: function (e) { setField("hint", e.target.value); },
-        }),
-        h("div", { className: "flex gap-2 flex-wrap" },
-          h("input", {
-            className: inputCls, style: { flex: 1 }, value: manageFields.section,
-            onChange: function (e) { setField("section", e.target.value); },
-          }),
-          h("select", {
-            className: inputCls, style: { maxWidth: "9rem" }, value: manageFields.scope,
-            onChange: function (e) { setField("scope", e.target.value); },
-          }, h("option", { value: "PERSONAL" }, "Personal"), h("option", { value: "WORK" }, "Work"))),
-        h("div", { className: "flex gap-2 flex-wrap" },
-          h("button", { className: primaryCls, type: "button", onClick: saveFields }, "Save question"),
-          h("button", { className: btnCls, type: "button", disabled: props.index === 0, onClick: function () { props.onMove(-1); } }, "Up"),
-          h("button", { className: btnCls, type: "button", disabled: props.index === props.last, onClick: function () { props.onMove(1); } }, "Down"),
-          h("button", { className: btnCls, type: "button", onClick: function () { patch({ archived: true }); } }, "Archive")))
-        : h("div", { className: "text-sm font-medium" }, q.prompt,
-            q.scope === "WORK" ? h("span", { className: "metis-badge", style: { marginLeft: ".4rem" } }, "work") : null),
-      q.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, q.hint) : null,
-      editing ? h(AboutEditor, {
-        question: q, onClose: function () { setEditing(false); props.onChanged(); }, onError: props.onError,
-      }) : h("div", { className: "space-y-1" },
-        aboutHasAnswer(q) ? h(BriefMarkdown, { text: q.answer.markdown }) : null,
-        aboutHasAnswer(q) ? h("div", { className: "text-xs text-muted-foreground" }, aboutEditedLine(q.answer)) : null,
-        h("button", {
-          className: btnCls, type: "button", onClick: function () { setEditing(true); },
-        }, aboutHasAnswer(q) ? "Edit" : "Answer")));
-  }
-
-  function About() {
-    const [data, setData] = React.useState(null);
-    const [filter, setFilter] = React.useState("all");
-    const [manage, setManage] = React.useState(false);
-    const [includeArchived, setIncludeArchived] = React.useState(false);
-    const [msg, setMsg] = React.useState("");
-    const [err, setErr] = React.useState(false);
-    const [drafts, setDrafts] = React.useState({});
-    function say(text, isErr) { setMsg(text); setErr(!!isErr); }
-    function load() {
-      api("/about").then(function (d) { setData(d); }).catch(function (x) { say(x.message, true); });
-    }
-    React.useEffect(load, []);
-    if (!data) {
-      return h("div", { className: "space-y-3" },
-        h("h2", { className: "text-lg font-semibold" }, "About"),
-        err ? h(Notice, { text: msg, error: true }) : h("p", { className: "text-sm text-muted-foreground" }, "Loading…"));
-    }
-    const active = [];
-    (data.sections || []).forEach(function (section) {
-      (section.questions || []).forEach(function (q) { active.push(q); });
-    });
-    const indexOf = {};
-    active.forEach(function (q, i) { indexOf[q.id] = i; });
-    function shown(q) {
-      if (filter === "answered") return aboutHasAnswer(q);
-      if (filter === "unanswered") return !aboutHasAnswer(q);
-      return true;
-    }
-    function move(id, delta) {
-      const ids = active.map(function (q) { return q.id; });
-      const i = ids.indexOf(id);
-      const j = i + delta;
-      if (i < 0 || j < 0 || j >= ids.length) return;
-      const next = ids.slice();
-      const swap = next[i];
-      next[i] = next[j];
-      next[j] = swap;
-      post("/about/questions/reorder", { ids: next }).then(load).catch(function (x) { say(x.message, true); });
-    }
-    function addQuestion(section, scope) {
-      const draft = drafts[section] || { prompt: "", hint: "", scope: scope || "PERSONAL" };
-      post("/about/questions", {
-        prompt: draft.prompt, hint: draft.hint, section: section, scope: draft.scope,
-      }).then(function () {
-        const cleared = Object.assign({}, drafts);
-        cleared[section] = { prompt: "", hint: "", scope: draft.scope };
-        setDrafts(cleared);
-        load();
-      }).catch(function (x) { say(x.message, true); });
-    }
-    const filters = [["all", "All"], ["unanswered", "Unanswered"], ["answered", "Answered"]];
-    return h("div", { className: "space-y-4" },
-      h("div", { className: "metis-tasks-toolbar" },
-        h("div", { className: "flex items-baseline gap-2" },
-          h("h2", { className: "text-lg font-semibold" }, "About"),
-          h("span", { className: "text-xs text-muted-foreground" }, data.answered + " of " + data.total + " answered")),
-        h("div", { className: "metis-toolbar-actions" },
-          filters.map(function (item) {
-            return h("button", {
-              key: item[0], type: "button", onClick: function () { setFilter(item[0]); },
-              className: "metis-view-chip" + (filter === item[0] ? " active" : ""),
-            }, item[1]);
-          }),
-          h("button", { className: btnCls, type: "button", onClick: function () { aboutDownload("about-me.md", aboutMarkdown(data, includeArchived), "text/markdown"); } }, "Export Markdown"),
-          h("button", { className: btnCls, type: "button", onClick: function () { aboutDownload("about-me.json", aboutJson(data, includeArchived), "application/json"); } }, "Export JSON"),
-          h("label", { className: "flex items-center gap-1 text-sm" },
-            h("input", { type: "checkbox", checked: includeArchived, onChange: function (e) { setIncludeArchived(e.target.checked); } }),
-            "Include archived"),
-          h("button", {
-            className: manage ? primaryCls : btnCls, type: "button", onClick: function () { setManage(!manage); },
-          }, manage ? "Done managing" : "Manage questions"))),
-      h(Notice, { text: msg, error: err }),
-      (data.sections || []).map(function (section) {
-        const visible = (section.questions || []).filter(shown);
-        if (!visible.length && !manage) return null;
-        const draft = drafts[section.name] || { prompt: "", hint: "", scope: (section.questions[0] && section.questions[0].scope) || "PERSONAL" };
-        return h("details", { key: section.name, open: true, className: "space-y-2" },
-          h("summary", { className: "text-sm font-medium", style: { cursor: "pointer" } },
-            section.name + " (" + section.answered + " of " + section.total + ")"),
-          h("div", { className: "space-y-2 mt-2" },
-            visible.map(function (q) {
-              return h(AboutQuestion, {
-                key: q.id, question: q, manage: manage, index: indexOf[q.id], last: active.length - 1,
-                onChanged: load, onError: function (text) { say(text, true); },
-                onMove: function (delta) { move(q.id, delta); },
-              });
-            }),
-            manage ? h("form", {
-              className: "rounded-md border border-dashed p-3 space-y-2",
-              onSubmit: function (e) { e.preventDefault(); addQuestion(section.name, draft.scope); },
-            },
-              h("div", { className: "text-xs text-muted-foreground" }, "Add a question to this section"),
-              h("input", {
-                className: inputCls, placeholder: "New question", value: draft.prompt,
-                onChange: function (e) {
-                  const next = Object.assign({}, drafts);
-                  next[section.name] = Object.assign({}, draft, { prompt: e.target.value });
-                  setDrafts(next);
-                },
-              }),
-              h("div", { className: "flex gap-2" },
-                h("input", {
-                  className: inputCls, placeholder: "Hint (optional)", value: draft.hint,
-                  onChange: function (e) {
-                    const next = Object.assign({}, drafts);
-                    next[section.name] = Object.assign({}, draft, { hint: e.target.value });
-                    setDrafts(next);
-                  },
-                }),
-                h("button", { className: primaryCls, type: "submit" }, "Add question"))) : null));
-      }),
-      (data.archived || []).length ? h("details", { className: "rounded-md border p-3" },
-        h("summary", { className: "text-sm font-medium", style: { cursor: "pointer" } },
-          "Archived (" + data.archived.length + ")"),
-        h("div", { className: "space-y-2 mt-2" }, data.archived.map(function (q) {
-          return h("div", { key: q.id, className: "rounded-md border p-3 space-y-1" },
-            h("div", { className: "text-sm font-medium" }, q.prompt),
-            q.hint ? h("div", { className: "text-xs text-muted-foreground", style: { fontStyle: "italic" } }, q.hint) : null,
-            aboutHasAnswer(q) ? h(BriefMarkdown, { text: q.answer.markdown }) : null,
-            h("button", {
-              className: btnCls, type: "button",
-              onClick: function () {
-                api("/about/questions/" + q.id, {
-                  method: "PATCH", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ archived: false }),
-                }).then(load).catch(function (x) { say(x.message, true); });
-              },
-            }, "Restore"));
-        }))) : null);
-  }
-
   function MetisPage() {
     const [view, setView] = React.useState("daily");
     const [nonce, setNonce] = React.useState(0);
@@ -2721,7 +3479,7 @@
     }
     React.useEffect(loadCounts, []);
     const tabs = [["daily", "Daily"], ["today", "Today"], ["tasks", "Tasks"], ["review", "Review" + (pending ? " (" + pending + ")" : "")],
-                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
+                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
     return h("div", { className: "space-y-4 metis-root" },
       h("div", null,
         h("h1", { className: "text-xl font-semibold" }, "Metis"),
@@ -2739,6 +3497,7 @@
       view === "people" ? h(People, { key: "p" + nonce, onOpenMap: function (node) { setMapCenter(node); setView("map"); } }) : null,
       view === "map" ? h(MindMap, { key: "m" + (mapCenter || ""), initialCenter: mapCenter }) : null,
       view === "travel" ? h(Travel, null) : null,
+      view === "activity" ? h(Activity, null) : null,
       view === "knowledge" ? h(Knowledge, null) : null,
       view === "daily" ? h(Daily, null) : null,
       view === "health" ? h(Health, null) : null,

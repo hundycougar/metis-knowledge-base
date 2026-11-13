@@ -7,9 +7,10 @@ Owner goals, budget and preferences: see "Owner Context" in `AGENTS.md`.
 
 ## Now
 1. **Meer life systems, Slice A** (in review, not deployed) — `docs/plans/2026-11-12-meer-life-systems.md`.
-   Life Engines replace Areas. Schema is in Alembic `0038_life_engines`. Live rows move only
+   Life Engines replace Areas. Schema is in Alembic `0038_life_engines`. The web UI now
+   builds from this tree (`ui/Dockerfile`) instead of the overlay chain. Live rows move only
    when an operator runs `python -m personal_assistant_api.life_engines apply` after James
-   approves that step. Do not deploy with this PR.
+   approves that step. Do not deploy until James approves the UI pull request.
 2. **About Me** (in review, not deployed) — `docs/plans/2026-11-about-me.md`.
    Biographer questions in the dashboard About tab. Questions are data; each answer is an ABOUT
    knowledge document. Approved 2026-11-09.

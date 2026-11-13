@@ -1,5 +1,0 @@
-# Metis Activity manual steps/weight entry (2026-11-04): exercise_service.py, mcp_server.py,
-# metis_activity.py (GET/PUT /activity/daily), desktop index.html (Activity window form).
-# The classic tab is in the mounted plugin dist/index.js. Build context: src/ = those files.
-FROM metis-ui-test:activity-20261102
-COPY src/ /app/src/personal_assistant_api/
