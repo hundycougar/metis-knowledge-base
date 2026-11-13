@@ -1276,6 +1276,51 @@ def planning_define(engine: str, body: dict) -> dict[str, object]:
     return _run_op("planning_define", {**body, "engine": engine})
 
 
+@router.get("/sunday")
+def sunday() -> dict[str, object]:
+    """System Sunday packet. The read does not file notes or write a calendar."""
+    return _run_op("sunday_brief", {})
+
+
+@router.put("/sunday/plan")
+def sunday_plan(body: dict) -> dict[str, object]:
+    return _run_op("sunday_plan", body or {})
+
+
+@router.post("/sunday/triage")
+def sunday_propose(body: dict) -> dict[str, object]:
+    if body.get("entity_id"):
+        _require_uuid(body["entity_id"], "entity_id")
+    if body.get("project_id"):
+        _require_uuid(body["project_id"], "project_id")
+    return _run_op("sunday_propose", body)
+
+
+@router.post("/sunday/triage/{proposal_id}/decide")
+def sunday_decide(proposal_id: str, body: dict | None = None) -> dict[str, object]:
+    payload = dict(body or {})
+    if payload.get("project_id"):
+        _require_uuid(payload["project_id"], "project_id")
+    return _run_op(
+        "sunday_decide",
+        {**payload, "proposal_id": _require_uuid(proposal_id, "proposal_id")},
+    )
+
+
+@router.post("/sunday/owner")
+def sunday_owner(body: dict) -> dict[str, object]:
+    if body.get("entity_id"):
+        _require_uuid(body["entity_id"], "entity_id")
+    if body.get("project_id"):
+        _require_uuid(body["project_id"], "project_id")
+    return _run_op("sunday_owner", body)
+
+
+@router.post("/sunday/friction")
+def sunday_friction() -> dict[str, object]:
+    return _run_op("sunday_friction", {})
+
+
 @router.post("/proposals/{proposal_id}/reject")
 def reject_proposal(proposal_id: str, body: dict | None = None) -> dict[str, object]:
     return _run_op(

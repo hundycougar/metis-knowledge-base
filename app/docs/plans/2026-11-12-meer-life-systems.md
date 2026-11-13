@@ -1,7 +1,7 @@
 # Meer life systems for Metis
 
 **Date:** 2026-11-12
-**Status:** Slice A is in the repo and merged (migration `0038`, engines, filters, project fields, takeaway/vetted; PRs #4 and #5). The web UI builds from that same tree. Slice B (Planning tab and Life Engine audit, migration `0039`) is in the repo and not deployed. The operator applies live row moves with `life_engines apply` only after James approves that step. Do not merge or deploy Slice B without James's explicit approval. Do not insert scores, a seasonal focus, or planning seeds as part of deploy.
+**Status:** Slice A is merged (migration `0038`, engines, filters, project fields, takeaway/vetted; PRs #4 and #5). Slice B is merged and live (Planning tab and Life Engine audit, migration `0039`, PR #6). The operator still applies live row moves with `life_engines apply` only after James approves that step. Do not insert scores, a seasonal focus, or planning seeds as part of deploy. Slice C (System Sunday, migration `0040`) is in the repo for review. Do not merge or deploy Slice C without James's explicit approval. Do not run the Sunday job as part of that deploy, and do not insert a weekly plan or a triage proposal.
 **Owner:** Metis (improvements). Noodle keeps cron, catch-up, and deploys.
 **Source:** Ben Meer, *How to Be Good at Life* — Thought Bank, seven Life Engines, DRIVE, System Sunday, and the supporting rituals below.
 
@@ -401,9 +401,23 @@ These are conservative readings of Slice B, not new owner decisions. The decisio
 - **Note-mix** counts documents by `entities.updated_at` and knowledge items by `created_at`, under the source document's *current* engine. Items have no `area_id` of their own. A document still on a legacy area counts as unassigned.
 - **Add engine** creates one of the seven slugged rows (canonical name, PERSONAL, not nested). A separate legacy-area form still creates a slugless area and says it is not a Life Engine.
 
+## Slice C readings (2026-11-13)
+
+These are conservative readings of Slice C, not new owner decisions. The decisions log above is unchanged.
+
+- **The monthly first-Sunday pass and the quarterly score update are not this slice.** Section 4 describes them as part of the same Sunday job. The slice table puts curation, DRIVE Validate/Evolve, and decision audits in Slice D, and the Life Engine audit editor in Slice B. Slice C does not append those sections and does not score an engine.
+- **Beautiful Life lines wait for Slice F.** Review & Reflect stores went-well, friction, and lessons. It does not read or create the Beautiful Life note.
+- **Friction is not a DRIVE field here.** Filing it copies James's sentence into the inbox. It does not set `projects.friction` and it does not create a vetted note. He still triages the capture.
+- **Monday prep is text on the weekly plan.** `first_thing` and up to eight logistics lines. A checklist table waits for Slice F. The Monday hint from an open task is shown and is not saved until he writes it.
+- **Time blocks are computed, not stored as events.** Weekday 08:00–18:00 America/Chicago, after the current moment. Up to three 45-minute workouts that end by 10:00, then a 90-minute block per Big 3 outcome, then one 90-minute deep-work block, in the gaps that remain. If the calendar has not synced, the suggestion is empty. `assistant.calendar.propose` does not write.
+- **Seasonal focus boosts only the Sunday insight pull.** Slice B said the boost does not change `knowledge.context`. The cross-cutting sentence also names `knowledge.context`. This slice follows the later, narrower reading: vetted notes for the Big 3 are reordered here, and `knowledge.context` is unchanged. Unvetted notes are not pulled. A focus engine is not hidden from the others, and a focus note with no overlap is not inserted.
+- **Triage targets notes and unassigned tasks.** This week's NOTE and REFERENCE documents, documents with no Life Engine, and open tasks with no engine. Knowledge items have no `area_id`; a new item is not given an engine of its own. Accepting a drafted takeaway sets `vetted_at` because James accepted it. An engine-only accept does not vet the note. A rejected proposal does not change the entity.
+- **The Sunday job may propose and may not decide.** `assistant.sunday.triage.propose` stores a draft with model, confidence, and evidence. `assistant.weekly_plan.set` and `assistant.sunday.triage.decide` are not on the job allowlist. The job does not invent the Big 3. `priority.recommend` stays and is not the Big 3.
+- **Planning seeds stay out of Clear & Capture.** The brain-dump box writes the existing inbox. It does not create a `planning_seeds` row.
+
 ## Open questions
 
-None. Slice A is merged. Slice B is implemented in the repo and waiting on James's review. The decisions log is unchanged.
+None. Slices A and B are merged. Slice C is implemented in the repo and waiting on James's review. The decisions log is unchanged.
 
 ## Conventions for implementation
 

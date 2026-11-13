@@ -162,6 +162,9 @@
   function post(path, body) {
     return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
+  function put(path, body) {
+    return api(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  }
   // ------------------------------------------------------------- file uploads
   // Multipart upload with progress (XHR: fetch has no upload progress). Same-origin, so the
   // session cookie and the Origin check apply exactly as for every other write.
@@ -1130,6 +1133,184 @@
         h("button", { className: btnCls, type: "button", disabled: busy, onClick: function () { decide(false); } }, "Leave")));
   }
 
+  function SystemSunday(props) {
+    const [data, setData] = React.useState(null);
+    const [capture, setCapture] = React.useState("");
+    const [outcomes, setOutcomes] = React.useState(["", "", ""]);
+    const [reflect, setReflect] = React.useState({ went_well: "", friction: "", lessons: "" });
+    const [monday, setMonday] = React.useState({ first_thing: "", logistics: "" });
+    const [drafts, setDrafts] = React.useState({});
+    function load() {
+      api("/sunday").then(function (d) {
+        setData(d);
+        const three = (d.plan && d.plan.big_three) || [];
+        setOutcomes([0, 1, 2].map(function (i) { return (three[i] && three[i].text) || ""; }));
+        const plan = d.plan || {};
+        setReflect({ went_well: plan.went_well || "", friction: plan.friction || "", lessons: plan.lessons || "" });
+        const prep = plan.monday_prep || {};
+        setMonday({ first_thing: prep.first_thing || "", logistics: (prep.logistics || []).join("\n") });
+      }).catch(function (x) { props.onError && props.onError(x.message); });
+    }
+    React.useEffect(load, []);
+    function savePlan() {
+      const big = outcomes.map(function (text) { return text.trim(); }).filter(Boolean).map(function (text) { return { text: text }; });
+      put("/sunday/plan", {
+        big_three: big,
+        went_well: reflect.went_well,
+        friction: reflect.friction,
+        lessons: reflect.lessons,
+        monday_prep: {
+          first_thing: monday.first_thing,
+          logistics: monday.logistics.split("\n").map(function (line) { return line.trim(); }).filter(Boolean),
+        },
+      }).then(function () { props.onDone && props.onDone("Week saved."); load(); })
+        .catch(function (x) { props.onError && props.onError(x.message); });
+    }
+    function dump(e) {
+      e.preventDefault();
+      if (!capture.trim()) return;
+      post("/capture", { text: capture }).then(function () {
+        setCapture("");
+        props.onDone && props.onDone("Captured to inbox.");
+        load();
+      }).catch(function (x) { props.onError && props.onError(x.message); });
+    }
+    if (!data) return h("div", { className: "rounded-lg border p-4" }, h("p", { className: "text-xs text-muted-foreground" }, "Loading System Sunday…"));
+    const engines = data.engines || [];
+    const blocks = (data.time_blocks && data.time_blocks.blocks) || [];
+    const audit = data.topic_audit || {};
+    const mix = (audit.note_mix && audit.note_mix.week && audit.note_mix.week.engines) || {};
+    function engineSelect(value, onChange) {
+      return h("select", { className: inputCls, value: value || "", onChange: onChange },
+        h("option", { value: "" }, "Engine"),
+        engines.map(function (engine) {
+          return h("option", { key: engine.slug, value: engine.slug }, engine.name || engine.slug);
+        }));
+    }
+    return h("div", { className: "rounded-lg border p-4 space-y-4" },
+      h("div", null,
+        h("div", { className: "text-sm font-medium" }, "System Sunday"),
+        h("p", { className: "text-xs text-muted-foreground" },
+          "The weekly ritual. Drafts stay proposals until you accept them. Time blocks are a suggestion only.")),
+      h("div", { className: "space-y-2" },
+        h("div", { className: "text-sm font-medium" }, "Clear & Capture"),
+        h("p", { className: "text-xs text-muted-foreground" },
+          (data.inbox && data.inbox.open ? data.inbox.open : 0) + " open inbox " +
+          "· " + ((data.proposals || []).length) + " triage drafts · " +
+          ((data.engine_migrations || []).length) + " engine migrations still waiting below"),
+        h("form", { onSubmit: dump, className: "flex gap-2" },
+          h("input", { className: inputCls, value: capture, placeholder: "Brain dump into the inbox",
+            onChange: function (e) { setCapture(e.target.value); } }),
+          h("button", { className: primaryCls, type: "submit" }, "Capture"))),
+      h("div", { className: "space-y-2" },
+        h("div", { className: "text-sm font-medium" }, "Weekly note triage"),
+        (data.proposals || []).map(function (row) {
+          const draft = drafts[row.id] || { takeaway: row.takeaway || "", engine: row.engine || "" };
+          return h("div", { key: row.id, className: "rounded-md border p-2 space-y-2" },
+            h("div", { className: "text-xs text-muted-foreground" },
+              (row.entity_kind || "") + " · " + (row.evidence || "") + (row.model ? " · " + row.model : "")),
+            h("input", { className: inputCls, value: draft.takeaway, placeholder: "Takeaway",
+              onChange: function (e) {
+                setDrafts(Object.assign({}, drafts, { [row.id]: Object.assign({}, draft, { takeaway: e.target.value }) }));
+              } }),
+            engineSelect(draft.engine, function (e) {
+              setDrafts(Object.assign({}, drafts, { [row.id]: Object.assign({}, draft, { engine: e.target.value }) }));
+            }),
+            h("div", { className: "flex gap-2" },
+              h("button", { className: primaryCls, type: "button", onClick: function () {
+                post("/sunday/triage/" + row.id + "/decide", { accept: true, takeaway: draft.takeaway, engine: draft.engine || null })
+                  .then(function () { props.onDone && props.onDone("Triage accepted."); load(); })
+                  .catch(function (x) { props.onError && props.onError(x.message); });
+              } }, "Accept"),
+              h("button", { className: btnCls, type: "button", onClick: function () {
+                post("/sunday/triage/" + row.id + "/decide", { accept: false })
+                  .then(function () { props.onDone && props.onDone("Left as it was."); load(); })
+                  .catch(function (x) { props.onError && props.onError(x.message); });
+              } }, "Leave")));
+        }),
+        (data.candidates || []).slice(0, 12).map(function (row) {
+          const key = String(row.entity_id);
+          const draft = drafts[key] || { engine: row.engine || "", takeaway: "" };
+          return h("div", { key: key, className: "flex gap-2 items-center" },
+            h("span", { className: "text-sm", style: { minWidth: 0, flex: 1 } },
+              (row.title || row.entity_kind) + (row.unassigned ? " · no engine" : "")),
+            engineSelect(draft.engine, function (e) {
+              setDrafts(Object.assign({}, drafts, { [key]: Object.assign({}, draft, { engine: e.target.value }) }));
+            }),
+            h("button", { className: btnCls, type: "button", onClick: function () {
+              post("/sunday/owner", { entity_id: row.entity_id, entity_kind: row.entity_kind, engine: draft.engine || null, takeaway: draft.takeaway || null })
+                .then(function () { props.onDone && props.onDone("Saved."); load(); })
+                .catch(function (x) { props.onError && props.onError(x.message); });
+            } }, "Save"));
+        }),
+        (data.proposals || []).length || (data.candidates || []).length
+          ? null
+          : h("p", { className: "text-xs text-muted-foreground" }, "Nothing new to triage.")),
+      h("div", { className: "space-y-2" },
+        h("div", { className: "text-sm font-medium" }, "Review & Reflect"),
+        ["went_well", "friction", "lessons"].map(function (field) {
+          const label = field === "went_well" ? "What went well" : field === "friction" ? "Friction" : "Lessons";
+          return h("textarea", { key: field, className: inputCls, rows: 2, value: reflect[field], placeholder: label,
+            onChange: function (e) {
+              const next = Object.assign({}, reflect);
+              next[field] = e.target.value;
+              setReflect(next);
+            } });
+        }),
+        h("button", { className: btnCls, type: "button", onClick: function () {
+          post("/sunday/friction", {}).then(function () { props.onDone && props.onDone("Friction captured to the inbox."); load(); })
+            .catch(function (x) { props.onError && props.onError(x.message); });
+        } }, "File friction to inbox")),
+      h("div", { className: "space-y-1" },
+        h("div", { className: "text-sm font-medium" }, "Topic audit"),
+        h("p", { className: "text-xs text-muted-foreground" },
+          engines.map(function (engine) {
+            const counts = mix[engine.slug] || {};
+            return (engine.slug || "") + " " + (counts.documents || 0) + " notes";
+          }).join(" · ")),
+        (audit.most_read || []).length
+          ? h("p", { className: "text-xs text-muted-foreground" },
+            "Most read: " + audit.most_read.map(function (row) { return (row.title || "note") + " (" + row.open_count + ")"; }).join(", "))
+          : null,
+        (audit.tags || []).length
+          ? h("p", { className: "text-xs text-muted-foreground" },
+            "Tags this week: " + audit.tags.map(function (row) { return row.name; }).join(", "))
+          : null),
+      h("div", { className: "space-y-2" },
+        h("div", { className: "text-sm font-medium" }, "Big 3"),
+        outcomes.map(function (text, index) {
+          return h("input", { key: index, className: inputCls, value: text, placeholder: "Outcome " + (index + 1),
+            onChange: function (e) {
+              const next = outcomes.slice();
+              next[index] = e.target.value;
+              setOutcomes(next);
+            } });
+        }),
+        (data.insights || []).map(function (item, index) {
+          return h("p", { key: index, className: "text-xs text-muted-foreground" },
+            (item.text || "") + ": " + ((item.notes || []).map(function (note) { return note.title || note.takeaway; }).join(", ") || "no vetted note"));
+        })),
+      h("div", { className: "space-y-1" },
+        h("div", { className: "text-sm font-medium" }, "Time-block & prepare"),
+        h("p", { className: "text-xs text-muted-foreground" }, "Proposal only. Nothing is written to a calendar."),
+        blocks.length
+          ? blocks.map(function (block, index) {
+            return h("p", { key: index, className: "text-xs" }, (block.label || block.kind) + " · " + String(block.start || "").slice(0, 16));
+          })
+          : h("p", { className: "text-xs text-muted-foreground" },
+            data.time_blocks && data.time_blocks.calendar_status === "unknown"
+              ? "Calendar has not synced, so no free gaps are invented."
+              : "No free gap in the weekday window."),
+        data.monday_hint && data.monday_hint.first_thing
+          ? h("p", { className: "text-xs text-muted-foreground" }, "Monday hint (not saved): " + data.monday_hint.first_thing)
+          : null,
+        h("input", { className: inputCls, value: monday.first_thing, placeholder: "Monday first thing",
+          onChange: function (e) { setMonday(Object.assign({}, monday, { first_thing: e.target.value })); } }),
+        h("textarea", { className: inputCls, rows: 2, value: monday.logistics, placeholder: "Logistics, one line each",
+          onChange: function (e) { setMonday(Object.assign({}, monday, { logistics: e.target.value })); } })),
+      h("button", { className: primaryCls, type: "button", onClick: savePlan }, "Save week"));
+  }
+
   function Review(props) {
     const [proposals, setProposals] = React.useState(null);
     const [engines, setEngines] = React.useState({ proposals: [], engines: [] });
@@ -1162,6 +1343,7 @@
 
     return h("div", { className: "space-y-4" },
       h(Notice, { text: msg, error: err }),
+      h(SystemSunday, { onDone: changed, onError: function (t) { say(t, true); } }),
       h("div", { className: "rounded-lg border p-4 space-y-3" },
         h("div", { className: "flex items-baseline gap-2" },
           h("span", { className: "text-sm font-medium" }, "Inbox proposals"),
@@ -3650,9 +3832,10 @@
       Promise.all([
         api("/review").catch(function () { return { counts: {} }; }),
         api("/engine-migrations").catch(function () { return { proposals: [] }; }),
+        api("/sunday").catch(function () { return { proposals: [] }; }),
       ]).then(function (pair) {
         const c = pair[0].counts || {};
-        setPending((c.proposals || 0) + (c.memories || 0) + ((pair[1].proposals || []).length));
+        setPending((c.proposals || 0) + (c.memories || 0) + ((pair[1].proposals || []).length) + ((pair[2].proposals || []).length));
       }).catch(function () {});
     }
     React.useEffect(loadCounts, []);

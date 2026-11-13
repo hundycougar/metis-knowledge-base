@@ -544,6 +544,66 @@ def planning_define(session, args):
     return _planning(session).set_definition(args.get("engine") or "", args.get("description"))
 
 
+def _sunday(session):
+    from personal_assistant_api.sunday_review import SundayReviewService
+
+    return SundayReviewService(CoreRepository(session), actor=ACTOR)
+
+
+def sunday_brief(session, _args):
+    return _sunday(session).brief()
+
+
+def sunday_plan(session, args):
+    changes = {
+        key: args[key]
+        for key in ("big_three", "went_well", "friction", "lessons", "monday_prep")
+        if key in args
+    }
+    return _sunday(session).set_plan(changes)
+
+
+def sunday_propose(session, args):
+    return _sunday(session).propose_triage(
+        args.get("entity_id"),
+        args.get("entity_kind") or "",
+        takeaway=args.get("takeaway"),
+        engine=args.get("engine"),
+        tags=args.get("tags"),
+        project_id=args.get("project_id"),
+        evidence=args.get("evidence"),
+        model=args.get("model"),
+        confidence=args.get("confidence"),
+    )
+
+
+def sunday_decide(session, args):
+    edits = {
+        key: args[key]
+        for key in ("takeaway", "engine", "tags", "project_id", "vetted")
+        if key in args
+    }
+    return _sunday(session).decide_triage(
+        args.get("proposal_id"), accept=bool(args.get("accept", True)), edits=edits
+    )
+
+
+def sunday_owner(session, args):
+    return _sunday(session).apply_owner(
+        args.get("entity_id"),
+        args.get("entity_kind") or "",
+        takeaway=args.get("takeaway"),
+        engine=args.get("engine"),
+        tags=args.get("tags"),
+        project_id=args.get("project_id"),
+        vetted=args.get("vetted"),
+    )
+
+
+def sunday_friction(session, _args):
+    return _sunday(session).file_friction()
+
+
 def add_dependency(session, args):
     _core(session).add_dependency(UUID(args["task_id"]), UUID(args["depends_on_task_id"]))
     return {"task_id": args["task_id"], "depends_on_task_id": args["depends_on_task_id"]}
@@ -739,6 +799,12 @@ OPS = {
     "planning_score": planning_score,
     "planning_focus": planning_focus,
     "planning_define": planning_define,
+    "sunday_brief": sunday_brief,
+    "sunday_plan": sunday_plan,
+    "sunday_propose": sunday_propose,
+    "sunday_decide": sunday_decide,
+    "sunday_owner": sunday_owner,
+    "sunday_friction": sunday_friction,
     "add_memory": add_memory,
     "update_memory": update_memory,
     "set_memories_status": set_memories_status,

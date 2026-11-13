@@ -43,6 +43,7 @@ from personal_assistant_api.planning_service import PlanningRepository, Planning
 from personal_assistant_api.priority import PlanningContext, priority_presets
 from personal_assistant_api.relationship_service import RelationshipRepository, RelationshipService
 from personal_assistant_api.retrieval_service import RetrievalService
+from personal_assistant_api.sunday_review import SundayReviewService
 from personal_assistant_api.exercise_service import ExerciseService
 from personal_assistant_api.travel_service import TravelService
 from personal_assistant_api.triage_service import TriageRepository, TriageService
@@ -126,6 +127,13 @@ _TOOL_NAMES = {
     "assistant.planning.promote",
     "assistant.planning.discard",
     "assistant.note.index",
+    "assistant.weekly_plan.get",
+    "assistant.weekly_plan.set",
+    "assistant.sunday.brief",
+    "assistant.sunday.triage.propose",
+    "assistant.sunday.triage.decide",
+    "assistant.sunday.friction",
+    "assistant.calendar.propose",
 }
 _MAX_RESULT_LIMIT = 100
 RETRIEVE_MIN_EDGE_CONFIDENCE = 0.7
@@ -165,6 +173,9 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.engine.scores",
         "assistant.engine.focus",
         "assistant.planning.list",
+        "assistant.weekly_plan.get",
+        "assistant.sunday.brief",
+        "assistant.calendar.propose",
         "assistant.knowledge.items",
         "assistant.person.dossier",
     }
@@ -389,6 +400,22 @@ class McpToolService(Protocol):
     def planning_promote(self, seed_id: str, kind: str) -> dict[str, object]: ...
 
     def planning_discard(self, seed_id: str) -> dict[str, object]: ...
+
+    def weekly_plan_get(self) -> dict[str, object]: ...
+
+    def weekly_plan_set(self, changes: dict[str, object]) -> dict[str, object]: ...
+
+    def sunday_brief(self) -> dict[str, object]: ...
+
+    def sunday_triage_propose(self, values: dict[str, object]) -> dict[str, object]: ...
+
+    def sunday_triage_decide(
+        self, proposal_id: str, accept: bool, edits: dict[str, object]
+    ) -> dict[str, object]: ...
+
+    def sunday_friction(self) -> dict[str, object]: ...
+
+    def calendar_propose(self) -> dict[str, object]: ...
 
 
 class ApplicationMcpToolService:
@@ -681,6 +708,50 @@ class ApplicationMcpToolService:
             dict[str, object],
             _json_safe(self._planning().discard_seed(_parse_identifier(seed_id, "seed_id"))),
         )
+
+    def _sunday(self) -> SundayReviewService:
+        return SundayReviewService(self.core_service.repository, actor=self.core_service.actor)
+
+    def weekly_plan_get(self) -> dict[str, object]:
+        brief = self._sunday().brief()
+        return cast(
+            dict[str, object],
+            _json_safe(
+                {
+                    "week_start": brief["week_start"],
+                    "plan": brief["plan"],
+                    "insights": brief["insights"],
+                    "writes_calendar": False,
+                }
+            ),
+        )
+
+    def weekly_plan_set(self, changes: dict[str, object]) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._sunday().set_plan(changes)))
+
+    def sunday_brief(self) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._sunday().brief()))
+
+    def sunday_triage_propose(self, values: dict[str, object]) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._sunday().propose_triage(**values)))  # type: ignore[arg-type]
+
+    def sunday_triage_decide(
+        self, proposal_id: str, accept: bool, edits: dict[str, object]
+    ) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._sunday().decide_triage(
+                    _parse_identifier(proposal_id, "proposal_id"), accept=accept, edits=edits
+                )
+            ),
+        )
+
+    def sunday_friction(self) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._sunday().file_friction()))
+
+    def calendar_propose(self) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._sunday().time_blocks()))
 
     def person_dossier(self, person: str) -> dict[str, object]:
         service = PersonDossierService(
@@ -2706,6 +2777,167 @@ def build_server(
         """Discard an open planning seed James does not want to keep. The row stays for audit."""
         _parse_identifier(seed_id, "seed_id")
         return call_service(lambda service: service.planning_discard(seed_id))
+
+    @tool(name="assistant.weekly_plan.get")
+    def weekly_plan_get() -> dict[str, object]:
+        """Read this week's Big 3, reflection, and vetted insight pull.
+
+        Read-only. An empty big_three means James has not chosen outcomes. Do not invent
+        them, and do not treat priority.recommend as the Big 3. Insights are vetted notes
+        only. Seasonal focus can rank one engine first here; it does not hide the others
+        and it does not change assistant.knowledge.context.
+        """
+        return call_service(lambda service: service.weekly_plan_get())
+
+    @tool(name="assistant.weekly_plan.set")
+    def weekly_plan_set(
+        big_three: list[str] | None = None,
+        went_well: str | None = None,
+        friction: str | None = None,
+        lessons: str | None = None,
+        monday_first: str | None = None,
+        logistics: list[str] | None = None,
+    ) -> dict[str, object]:
+        """Save weekly-plan words James just gave. Do not invent a Big 3 or a reflection.
+
+        big_three is at most three outcome sentences. monday_first and logistics are his
+        Monday prep text, not a checklist and not calendar events. This tool cannot store
+        time blocks.
+        """
+        changes: dict[str, object] = {}
+        if big_three is not None:
+            if len(big_three) > 3:
+                raise ValidationError("A week has at most three outcomes")
+            for item in big_three:
+                _validate_text(item, "big_three", maximum_length=500)
+            changes["big_three"] = [{"text": item.strip()} for item in big_three]
+        for field, value in (
+            ("went_well", went_well),
+            ("friction", friction),
+            ("lessons", lessons),
+        ):
+            if value is not None:
+                _validate_text(value, field, maximum_length=8_000)
+                changes[field] = value
+        if monday_first is not None or logistics is not None:
+            if monday_first is not None and monday_first.strip():
+                _validate_text(monday_first, "monday_first", maximum_length=500)
+            for line in logistics or []:
+                _validate_text(line, "logistics", maximum_length=200)
+            changes["monday_prep"] = {
+                "first_thing": None if monday_first is None else monday_first.strip(),
+                "logistics": [line.strip() for line in (logistics or []) if line.strip()],
+            }
+        if not changes:
+            raise ValidationError("At least one weekly plan field is required")
+        return call_service(lambda service: service.weekly_plan_set(changes))
+
+    @tool(name="assistant.sunday.brief")
+    def sunday_brief() -> dict[str, object]:
+        """Read the System Sunday packet for the current week.
+
+        Includes open inbox captures, triage candidates, open proposals, engine-migration
+        proposals, the topic audit, vetted insights, a time-block suggestion, and a Monday
+        hint. Nothing is filed. writes_calendar is false. The monthly pass is not included.
+        """
+        return call_service(lambda service: service.sunday_brief())
+
+    @tool(name="assistant.sunday.triage.propose")
+    def sunday_triage_propose(
+        entity_id: str,
+        entity_kind: str,
+        evidence: str,
+        model: str,
+        confidence: float,
+        takeaway: str | None = None,
+        engine: str | None = None,
+        tags: list[str] | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, object]:
+        """Store a triage draft for a note or an unassigned task. Do not apply it.
+
+        entity_kind is DOCUMENT or TASK. evidence is the quote or reason. model and
+        confidence record the inference. James accepts or rejects the row later.
+        """
+        _parse_identifier(entity_id, "entity_id")
+        _validate_text(entity_kind, "entity_kind", maximum_length=20)
+        _validate_text(evidence, "evidence", maximum_length=4_000)
+        _validate_text(model, "model", maximum_length=200)
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            raise ValidationError("confidence must be a number from 0 to 1")
+        if takeaway is not None:
+            _validate_text(takeaway, "takeaway", maximum_length=500)
+        if engine is not None:
+            _validate_text(engine, "engine", maximum_length=40)
+        if project_id is not None:
+            _parse_identifier(project_id, "project_id")
+        tag_names = _validated_tags(tags)
+        values = {
+            "entity_id": entity_id,
+            "entity_kind": entity_kind,
+            "evidence": evidence,
+            "model": model,
+            "confidence": float(confidence),
+            "takeaway": takeaway,
+            "engine": engine,
+            "tags": tag_names,
+            "project_id": project_id,
+        }
+        return call_service(lambda service: service.sunday_triage_propose(values))
+
+    @tool(name="assistant.sunday.triage.decide")
+    def sunday_triage_decide(
+        proposal_id: str,
+        accept: bool = True,
+        takeaway: str | None = None,
+        engine: str | None = None,
+        tags: list[str] | None = None,
+        project_id: str | None = None,
+        vetted: bool | None = None,
+    ) -> dict[str, object]:
+        """Accept or reject one Sunday triage proposal after James decides.
+
+        Accept writes the confirmed takeaway, engine, tags, or project link. Reject
+        changes nothing on the note or task. Do not call this from the unattended job.
+        """
+        _parse_identifier(proposal_id, "proposal_id")
+        edits: dict[str, object] = {}
+        if takeaway is not None:
+            _validate_text(takeaway, "takeaway", maximum_length=500)
+            edits["takeaway"] = takeaway
+        if engine is not None:
+            _validate_text(engine, "engine", maximum_length=40)
+            edits["engine"] = engine
+        if tags is not None:
+            edits["tags"] = _validated_tags(tags)
+        if project_id is not None:
+            _parse_identifier(project_id, "project_id")
+            edits["project_id"] = project_id
+        if vetted is not None:
+            if not isinstance(vetted, bool):
+                raise ValidationError("vetted must be true or false")
+            edits["vetted"] = vetted
+        return call_service(
+            lambda service: service.sunday_triage_decide(proposal_id, accept, edits)
+        )
+
+    @tool(name="assistant.sunday.friction")
+    def sunday_friction() -> dict[str, object]:
+        """File this week's friction sentence into the inbox after James asks.
+
+        The capture stays unprocessed. It is not a vetted note and not a project
+        friction field.
+        """
+        return call_service(lambda service: service.sunday_friction())
+
+    @tool(name="assistant.calendar.propose")
+    def calendar_propose() -> dict[str, object]:
+        """Suggest Big 3, workout, and deep-work blocks in free gaps.
+
+        Read-only. writes_calendar is false. Do not create, update, or delete an event.
+        If the calendar has not synced, blocks is empty rather than an invented free week.
+        """
+        return call_service(lambda service: service.calendar_propose())
 
     @tool(name="assistant.note.index")
     def note_index(document_type: str | None = None, limit: int = 100) -> dict[str, object]:
