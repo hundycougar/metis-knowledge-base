@@ -168,7 +168,9 @@ The PWA described above was retired. James uses two visual surfaces, both runnin
 against the same data:
 
 - **Metis dashboard plugin** (Hermes dashboard, tailnet): tabs Daily (default), Today, Tasks,
-  Review, Memories, People, Map, Travel, Knowledge, Admin. Daily = morning priorities snapshot,
+  Review, Planning, Engagements (Career clients), Memories, About, People, Map, Travel,
+  Activity, Knowledge, PlatformHealth, Admin. The machine-monitoring tab id stays `health`; only the label is
+  PlatformHealth. Daily = morning priorities snapshot,
   notes, each meeting with an Attended box and its own notes, promote-to-task, digest, On This
   Day, quiz, one thing.
 - **Mobile portal** (Android Fold, `https://personal-assistant-vps.tail8bf3d1.ts.net:9121`):
