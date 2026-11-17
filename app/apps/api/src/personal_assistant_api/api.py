@@ -8,7 +8,7 @@ from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -41,6 +41,7 @@ from personal_assistant_api.core import (
     tasks,
 )
 from personal_assistant_api.database import get_session
+from personal_assistant_api.engagements import EngagementsService
 from personal_assistant_api.graph_query import GraphQueryService
 from personal_assistant_api.graph_sync import neo4j_projection_from_environment
 from personal_assistant_api.ingestion_service import IngestionRepository, IngestionService
@@ -106,6 +107,75 @@ class EngineFocusRequest(BaseModel):
 
 class EngineDefinitionRequest(BaseModel):
     description: str | None = Field(default=None, max_length=20_000)
+
+
+class CreateClientRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    short_name: str | None = Field(default=None, max_length=80)
+    status: str = "active"
+    notes: str | None = Field(default=None, max_length=20_000)
+
+
+class UpdateClientRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    short_name: str | None = Field(default=None, max_length=80)
+    status: str | None = None
+    notes: str | None = Field(default=None, max_length=20_000)
+
+
+class ClientWbsRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    project_id: UUID | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    active: bool = True
+    notes: str | None = Field(default=None, max_length=4_000)
+
+
+class UpdateClientWbsRequest(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    project_id: UUID | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    active: bool | None = None
+    notes: str | None = Field(default=None, max_length=4_000)
+
+
+class ClientEnvironmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    env_type: str = Field(min_length=1, max_length=20)
+    url: str | None = Field(default=None, max_length=2_000)
+    identifier: str | None = Field(default=None, max_length=200)
+    project_id: UUID | None = None
+    notes: str | None = Field(default=None, max_length=4_000)
+
+
+class UpdateClientEnvironmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    env_type: str | None = Field(default=None, max_length=20)
+    url: str | None = Field(default=None, max_length=2_000)
+    identifier: str | None = Field(default=None, max_length=200)
+    project_id: UUID | None = None
+    notes: str | None = Field(default=None, max_length=4_000)
+
+
+class LinkClientProjectRequest(BaseModel):
+    project_id: UUID
+
+
+class LinkClientPersonRequest(BaseModel):
+    person_id: UUID
+    role: str | None = Field(default=None, max_length=200)
+
+
+class LinkClientKnowledgeRequest(BaseModel):
+    document_id: UUID
 
 
 class BigThreeItem(BaseModel):
@@ -600,6 +670,10 @@ def _planning(service: CoreService) -> PlanningBoardService:
     return PlanningBoardService(service.repository, actor=service.actor)
 
 
+def _engagements(service: CoreService) -> EngagementsService:
+    return EngagementsService(service.repository, actor=service.actor)
+
+
 def _sunday(service: CoreService) -> SundayReviewService:
     return SundayReviewService(service.repository, actor=service.actor)
 
@@ -781,6 +855,217 @@ def set_engine_definition(
 ) -> dict[str, object]:
     try:
         return _planning(service).set_definition(engine, request.description)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/engagements", tags=["engagements"])
+def list_engagements(
+    status_filter: str | None = Query(default=None, alias="status"),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Career clients. status is active or past; omit it to list every client."""
+    try:
+        return _engagements(service).list_clients(status=status_filter)
+    except ValidationError as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/engagements", status_code=status.HTTP_201_CREATED, tags=["engagements"])
+def create_engagement_client(
+    request: CreateClientRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).create_client(
+            request.name, request.short_name, request.status, request.notes
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/engagements/{client_id}", tags=["engagements"])
+def get_engagement_client(
+    client_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).get_client(client_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/engagements/{client_id}", tags=["engagements"])
+def update_engagement_client(
+    client_id: UUID,
+    request: UpdateClientRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        changes = request.model_dump(exclude_unset=True)
+        return _engagements(service).update_client(client_id, changes)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/engagements/{client_id}", tags=["engagements"])
+def delete_engagement_client(
+    client_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).delete_client(client_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post(
+    "/engagements/{client_id}/wbs",
+    status_code=status.HTTP_201_CREATED,
+    tags=["engagements"],
+)
+def create_engagement_wbs(
+    client_id: UUID,
+    request: ClientWbsRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        payload = request.model_dump()
+        return _engagements(service).add_wbs(client_id, payload.pop("code"), **payload)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/engagements/{client_id}/wbs/{wbs_id}", tags=["engagements"])
+def update_engagement_wbs(
+    client_id: UUID,
+    wbs_id: UUID,
+    request: UpdateClientWbsRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _engagements(service).update_wbs(
+            client_id, wbs_id, request.model_dump(exclude_unset=True)
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/engagements/{client_id}/wbs/{wbs_id}", tags=["engagements"])
+def delete_engagement_wbs(
+    client_id: UUID, wbs_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).delete_wbs(client_id, wbs_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post(
+    "/engagements/{client_id}/environments",
+    status_code=status.HTTP_201_CREATED,
+    tags=["engagements"],
+)
+def create_engagement_environment(
+    client_id: UUID,
+    request: ClientEnvironmentRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        payload = request.model_dump()
+        return _engagements(service).add_environment(
+            client_id, payload.pop("name"), payload.pop("env_type"), **payload
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/engagements/{client_id}/environments/{environment_id}", tags=["engagements"])
+def update_engagement_environment(
+    client_id: UUID,
+    environment_id: UUID,
+    request: UpdateClientEnvironmentRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _engagements(service).update_environment(
+            client_id, environment_id, request.model_dump(exclude_unset=True)
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete(
+    "/engagements/{client_id}/environments/{environment_id}", tags=["engagements"]
+)
+def delete_engagement_environment(
+    client_id: UUID, environment_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).delete_environment(client_id, environment_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/engagements/{client_id}/projects", tags=["engagements"])
+def link_engagement_project(
+    client_id: UUID,
+    request: LinkClientProjectRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _engagements(service).link_project(client_id, request.project_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/engagements/{client_id}/projects/{project_id}", tags=["engagements"])
+def unlink_engagement_project(
+    client_id: UUID, project_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).unlink_project(client_id, project_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/engagements/{client_id}/people", tags=["engagements"])
+def link_engagement_person(
+    client_id: UUID,
+    request: LinkClientPersonRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _engagements(service).link_person(client_id, request.person_id, request.role)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/engagements/{client_id}/people/{person_id}", tags=["engagements"])
+def unlink_engagement_person(
+    client_id: UUID, person_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).unlink_person(client_id, person_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/engagements/{client_id}/knowledge", tags=["engagements"])
+def link_engagement_knowledge(
+    client_id: UUID,
+    request: LinkClientKnowledgeRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _engagements(service).link_knowledge(client_id, request.document_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/engagements/{client_id}/knowledge/{document_id}", tags=["engagements"])
+def unlink_engagement_knowledge(
+    client_id: UUID, document_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _engagements(service).unlink_knowledge(client_id, document_id)
     except (NotFoundError, ValidationError) as error:
         raise _translate_error(error) from error
 

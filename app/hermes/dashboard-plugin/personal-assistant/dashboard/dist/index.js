@@ -3786,6 +3786,290 @@
         h(BriefMarkdown, { text: data.quiz.answer })) : null);
   }
 
+  // ----------------------------------------------------------- Engagements
+  // Career clients. An engagement is an existing project linked to the client.
+  const ENV_TYPES = ["prod", "dev", "uat", "sit", "test", "console", "sharepoint", "other"];
+
+  function Engagements() {
+    const [clients, setClients] = React.useState([]);
+    const [selected, setSelected] = React.useState("");
+    const [profile, setProfile] = React.useState(null);
+    const [projects, setProjects] = React.useState([]);
+    const [people, setPeople] = React.useState([]);
+    const [notes, setNotes] = React.useState([]);
+    const [msg, setMsg] = React.useState("");
+    const [err, setErr] = React.useState(false);
+    const [draft, setDraft] = React.useState({ name: "", short_name: "", status: "active", notes: "" });
+    const [edit, setEdit] = React.useState({ name: "", short_name: "", status: "active", notes: "" });
+    const [wbsForm, setWbsForm] = React.useState({ id: "", code: "", description: "", project_id: "", effective_from: "", effective_to: "", active: true, notes: "" });
+    const [envForm, setEnvForm] = React.useState({ id: "", name: "", env_type: "dev", url: "", identifier: "", project_id: "", notes: "" });
+    const [personForm, setPersonForm] = React.useState({ person_id: "", role: "" });
+    const [noteId, setNoteId] = React.useState("");
+    const [projectId, setProjectId] = React.useState("");
+    function say(text, isErr) { setMsg(text); setErr(!!isErr); }
+    function send(method, path, body) {
+      const opts = { method: method, headers: { "Content-Type": "application/json" } };
+      if (body !== undefined) opts.body = JSON.stringify(body);
+      return api(path, opts);
+    }
+    function refresh(id) {
+      api("/engagements").then(function (d) { setClients(d.clients || []); }).catch(function (x) { say(x.message, true); });
+      if (!id) { setProfile(null); return; }
+      api("/engagements/" + id).then(function (p) {
+        setProfile(p);
+        const c = p.client || {};
+        setEdit({ name: c.name || "", short_name: c.short_name || "", status: c.status || "active", notes: c.notes || "" });
+      }).catch(function (x) { say(x.message, true); });
+    }
+    React.useEffect(function () {
+      refresh("");
+      api("/projects").then(function (d) { setProjects(d.projects || []); }).catch(function () {});
+      api("/people").then(function (d) { setPeople(d.people || []); }).catch(function () {});
+      api("/notes").then(function (d) { setNotes(d.notes || []); }).catch(function () {});
+    }, []);
+    React.useEffect(function () { if (selected) refresh(selected); }, [selected]);
+    function addClient(e) {
+      e.preventDefault();
+      post("/engagements", draft).then(function (row) {
+        setDraft({ name: "", short_name: "", status: "active", notes: "" });
+        say("Client saved.");
+        setSelected(row.id);
+        refresh(row.id);
+      }).catch(function (x) { say(x.message, true); });
+    }
+    function saveClient(e) {
+      e.preventDefault();
+      send("PATCH", "/engagements/" + selected, edit)
+        .then(function () { say("Client updated."); refresh(selected); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function removeClient() {
+      send("DELETE", "/engagements/" + selected)
+        .then(function () { say("Client deleted."); setSelected(""); setProfile(null); refresh(""); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function linkProject(e) {
+      e.preventDefault();
+      post("/engagements/" + selected + "/projects", { project_id: projectId })
+        .then(function () { setProjectId(""); say("Engagement linked."); refresh(selected); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function unlinkProject(id) {
+      send("DELETE", "/engagements/" + selected + "/projects/" + id)
+        .then(function () { say("Engagement unlinked."); refresh(selected); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function saveWbs(e) {
+      e.preventDefault();
+      const body = {
+        code: wbsForm.code, description: wbsForm.description, project_id: wbsForm.project_id || null,
+        effective_from: wbsForm.effective_from || null, effective_to: wbsForm.effective_to || null,
+        active: !!wbsForm.active, notes: wbsForm.notes,
+      };
+      const path = "/engagements/" + selected + "/wbs" + (wbsForm.id ? "/" + wbsForm.id : "");
+      send(wbsForm.id ? "PATCH" : "POST", path, body)
+        .then(function () {
+          setWbsForm({ id: "", code: "", description: "", project_id: "", effective_from: "", effective_to: "", active: true, notes: "" });
+          say("WBS saved."); refresh(selected);
+        }).catch(function (x) { say(x.message, true); });
+    }
+    function saveEnv(e) {
+      e.preventDefault();
+      const body = {
+        name: envForm.name, env_type: envForm.env_type, url: envForm.url, identifier: envForm.identifier,
+        project_id: envForm.project_id || null, notes: envForm.notes,
+      };
+      const path = "/engagements/" + selected + "/environments" + (envForm.id ? "/" + envForm.id : "");
+      send(envForm.id ? "PATCH" : "POST", path, body)
+        .then(function () {
+          setEnvForm({ id: "", name: "", env_type: "dev", url: "", identifier: "", project_id: "", notes: "" });
+          say("Environment saved."); refresh(selected);
+        }).catch(function (x) { say(x.message, true); });
+    }
+    function linkPerson(e) {
+      e.preventDefault();
+      post("/engagements/" + selected + "/people", personForm)
+        .then(function () { setPersonForm({ person_id: "", role: "" }); say("Contact linked."); refresh(selected); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function linkNote(e) {
+      e.preventDefault();
+      post("/engagements/" + selected + "/knowledge", { document_id: noteId })
+        .then(function () { setNoteId(""); say("Note linked."); refresh(selected); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    const projectOptions = projects.map(function (row) {
+      return h("option", { key: row.id, value: row.id }, row.title);
+    });
+    const client = profile && profile.client;
+    return h("div", { className: "space-y-4" },
+      h("div", null,
+        h("h2", { className: "text-lg font-semibold" }, "Engagements"),
+        h("p", { className: "text-sm text-muted-foreground" },
+          "Career clients. An engagement is a project you already have, linked here. WBS codes, environment links, contacts, and notes stay on the client.")),
+      h("div", { className: "metis-split" },
+        h("div", { className: "space-y-3" },
+          h("div", { className: "text-sm font-medium" }, "Clients"),
+          clients.length ? h("div", { className: "metis-list" }, clients.map(function (row) {
+            return h("button", { key: row.id, type: "button", className: "metis-item",
+              "aria-current": selected === row.id, onClick: function () { setSelected(row.id); } },
+              h("div", { className: "metis-item-title" }, row.name),
+              h("div", { className: "metis-item-sub" }, (row.short_name ? row.short_name + " · " : "") + row.status));
+          })) : h("p", { className: "text-xs text-muted-foreground" }, "No clients yet."),
+          h("form", { onSubmit: addClient, className: "space-y-2" },
+            h(Field, { label: "New client" }, h("input", { className: inputCls, value: draft.name, placeholder: "Client name",
+              onChange: function (e) { setDraft(Object.assign({}, draft, { name: e.target.value })); } })),
+            h(Field, { label: "Short name" }, h("input", { className: inputCls, value: draft.short_name,
+              onChange: function (e) { setDraft(Object.assign({}, draft, { short_name: e.target.value })); } })),
+            h(Field, { label: "Status" }, h("select", { className: inputCls, value: draft.status,
+              onChange: function (e) { setDraft(Object.assign({}, draft, { status: e.target.value })); } },
+              h("option", { value: "active" }, "active"), h("option", { value: "past" }, "past"))),
+            h(Field, { label: "Notes" }, h("input", { className: inputCls, value: draft.notes,
+              onChange: function (e) { setDraft(Object.assign({}, draft, { notes: e.target.value })); } })),
+            h("button", { className: primaryCls, type: "submit" }, "Add client"))),
+        h("div", { className: "space-y-3" },
+          !client ? h("p", { className: "text-sm text-muted-foreground" }, "Select a client.") : h("div", { className: "space-y-3" },
+            h("form", { onSubmit: saveClient, className: "rounded-lg border p-4 space-y-2" },
+              h("div", { className: "text-sm font-medium" }, "Client"),
+              h(Field, { label: "Name" }, h("input", { className: inputCls, value: edit.name,
+                onChange: function (e) { setEdit(Object.assign({}, edit, { name: e.target.value })); } })),
+              h(Field, { label: "Short name" }, h("input", { className: inputCls, value: edit.short_name,
+                onChange: function (e) { setEdit(Object.assign({}, edit, { short_name: e.target.value })); } })),
+              h(Field, { label: "Status" }, h("select", { className: inputCls, value: edit.status,
+                onChange: function (e) { setEdit(Object.assign({}, edit, { status: e.target.value })); } },
+                h("option", { value: "active" }, "active"), h("option", { value: "past" }, "past"))),
+              h(Field, { label: "Notes" }, h("input", { className: inputCls, value: edit.notes,
+                onChange: function (e) { setEdit(Object.assign({}, edit, { notes: e.target.value })); } })),
+              h("div", { className: "flex gap-2" },
+                h("button", { className: primaryCls, type: "submit" }, "Save"),
+                h("button", { className: btnCls, type: "button", onClick: removeClient }, "Delete"))),
+            h("div", { className: "rounded-lg border p-4 space-y-2" },
+              h("div", { className: "text-sm font-medium" }, "Engagements"),
+              (profile.engagements || []).length ? (profile.engagements || []).map(function (row) {
+                return h("div", { key: row.id, className: "flex items-center justify-between gap-2 text-sm" },
+                  h("span", null, row.title, h("span", { className: "text-xs text-muted-foreground" }, " · " + row.status)),
+                  h("button", { className: btnCls, type: "button", onClick: function () { unlinkProject(row.id); } }, "Unlink"));
+              }) : h("p", { className: "text-xs text-muted-foreground" }, "No projects linked."),
+              h("form", { onSubmit: linkProject, className: "flex gap-2" },
+                h("select", { className: inputCls, value: projectId, onChange: function (e) { setProjectId(e.target.value); } },
+                  h("option", { value: "" }, "Link a project"), projectOptions),
+                h("button", { className: primaryCls, type: "submit" }, "Link"))),
+            h("div", { className: "rounded-lg border p-4 space-y-2" },
+              h("div", { className: "text-sm font-medium" }, "WBS codes"),
+              (profile.wbs_codes || []).length ? h("div", { className: "metis-task-table" }, (profile.wbs_codes || []).map(function (row) {
+                return h("div", { key: row.id, className: "metis-task-row", style: { cursor: "default" } },
+                  h("div", { className: "text-sm", style: { flex: 1 } },
+                    h("span", { className: "font-medium" }, row.code),
+                    row.description ? h("span", null, " · " + row.description) : null,
+                    h("div", { className: "text-xs text-muted-foreground" },
+                      (row.active ? "active" : "inactive") +
+                      (row.effective_from ? " · " + row.effective_from : "") +
+                      (row.effective_to ? " – " + row.effective_to : "") +
+                      (row.notes ? " · " + row.notes : ""))),
+                  h("button", { className: btnCls, type: "button", onClick: function () {
+                    setWbsForm({ id: row.id, code: row.code || "", description: row.description || "", project_id: row.project_id || "",
+                      effective_from: row.effective_from || "", effective_to: row.effective_to || "", active: !!row.active, notes: row.notes || "" });
+                  } }, "Edit"),
+                  h("button", { className: btnCls, type: "button", onClick: function () {
+                    send("DELETE", "/engagements/" + selected + "/wbs/" + row.id)
+                      .then(function () { say("WBS deleted."); refresh(selected); })
+                      .catch(function (x) { say(x.message, true); });
+                  } }, "Delete"));
+              })) : h("p", { className: "text-xs text-muted-foreground" }, "No charge codes."),
+              h("form", { onSubmit: saveWbs, className: "metis-fields", style: { alignItems: "end" } },
+                h(Field, { label: "Code" }, h("input", { className: inputCls, value: wbsForm.code,
+                  onChange: function (e) { setWbsForm(Object.assign({}, wbsForm, { code: e.target.value })); } })),
+                h(Field, { label: "Description" }, h("input", { className: inputCls, value: wbsForm.description,
+                  onChange: function (e) { setWbsForm(Object.assign({}, wbsForm, { description: e.target.value })); } })),
+                h(Field, { label: "Notes" }, h("input", { className: inputCls, value: wbsForm.notes,
+                  onChange: function (e) { setWbsForm(Object.assign({}, wbsForm, { notes: e.target.value })); } })),
+                h(Field, { label: "From" }, h("input", { className: inputCls, type: "date", value: wbsForm.effective_from,
+                  onChange: function (e) { setWbsForm(Object.assign({}, wbsForm, { effective_from: e.target.value })); } })),
+                h(Field, { label: "To" }, h("input", { className: inputCls, type: "date", value: wbsForm.effective_to,
+                  onChange: function (e) { setWbsForm(Object.assign({}, wbsForm, { effective_to: e.target.value })); } })),
+                h(Field, { label: "Engagement" }, h("select", { className: inputCls, value: wbsForm.project_id,
+                  onChange: function (e) { setWbsForm(Object.assign({}, wbsForm, { project_id: e.target.value })); } },
+                  h("option", { value: "" }, "Optional"), projectOptions)),
+                h("label", { className: "flex items-center gap-1 text-sm" },
+                  h("input", { type: "checkbox", checked: wbsForm.active, onChange: function (e) {
+                    setWbsForm(Object.assign({}, wbsForm, { active: e.target.checked }));
+                  } }), "Active"),
+                h("button", { className: primaryCls, type: "submit" }, wbsForm.id ? "Save WBS" : "Add WBS"))),
+            h("div", { className: "rounded-lg border p-4 space-y-2" },
+              h("div", { className: "text-sm font-medium" }, "Environments"),
+              (profile.environments || []).map(function (row) {
+                return h("div", { key: row.id, className: "flex items-center justify-between gap-2 text-sm" },
+                  h("div", null,
+                    row.url
+                      ? h("a", { href: row.url, target: "_blank", rel: "noopener noreferrer" }, row.name)
+                      : h("span", null, row.name),
+                    h("span", { className: "text-xs text-muted-foreground" },
+                      " · " + row.env_type + (row.identifier ? " · " + row.identifier : ""))),
+                  h("div", { className: "flex gap-1" },
+                    h("button", { className: btnCls, type: "button", onClick: function () {
+                      setEnvForm({ id: row.id, name: row.name || "", env_type: row.env_type || "other", url: row.url || "",
+                        identifier: row.identifier || "", project_id: row.project_id || "", notes: row.notes || "" });
+                    } }, "Edit"),
+                    h("button", { className: btnCls, type: "button", onClick: function () {
+                      send("DELETE", "/engagements/" + selected + "/environments/" + row.id)
+                        .then(function () { say("Environment deleted."); refresh(selected); })
+                        .catch(function (x) { say(x.message, true); });
+                    } }, "Delete")));
+              }),
+              h("form", { onSubmit: saveEnv, className: "metis-fields", style: { alignItems: "end" } },
+                h(Field, { label: "Name" }, h("input", { className: inputCls, value: envForm.name,
+                  onChange: function (e) { setEnvForm(Object.assign({}, envForm, { name: e.target.value })); } })),
+                h(Field, { label: "Type" }, h("select", { className: inputCls, value: envForm.env_type,
+                  onChange: function (e) { setEnvForm(Object.assign({}, envForm, { env_type: e.target.value })); } },
+                  ENV_TYPES.map(function (kind) { return h("option", { key: kind, value: kind }, kind); }))),
+                h(Field, { label: "URL" }, h("input", { className: inputCls, value: envForm.url, placeholder: "https://",
+                  onChange: function (e) { setEnvForm(Object.assign({}, envForm, { url: e.target.value })); } })),
+                h(Field, { label: "Identifier" }, h("input", { className: inputCls, value: envForm.identifier, placeholder: "instance or account label",
+                  onChange: function (e) { setEnvForm(Object.assign({}, envForm, { identifier: e.target.value })); } })),
+                h(Field, { label: "Notes" }, h("input", { className: inputCls, value: envForm.notes,
+                  onChange: function (e) { setEnvForm(Object.assign({}, envForm, { notes: e.target.value })); } })),
+                h("button", { className: primaryCls, type: "submit" }, envForm.id ? "Save link" : "Add link"))),
+            h("div", { className: "rounded-lg border p-4 space-y-2" },
+              h("div", { className: "text-sm font-medium" }, "Contacts"),
+              (profile.people || []).map(function (row) {
+                return h("div", { key: row.person_id, className: "flex items-center justify-between gap-2 text-sm" },
+                  h("span", null, row.display_name,
+                    h("span", { className: "text-xs text-muted-foreground" },
+                      (row.role ? " · " + row.role : "") + (row.organization ? " · " + row.organization : ""))),
+                  h("button", { className: btnCls, type: "button", onClick: function () {
+                    send("DELETE", "/engagements/" + selected + "/people/" + row.person_id)
+                      .then(function () { say("Contact removed."); refresh(selected); })
+                      .catch(function (x) { say(x.message, true); });
+                  } }, "Remove"));
+              }),
+              h("form", { onSubmit: linkPerson, className: "flex gap-2 flex-wrap" },
+                h("select", { className: inputCls, value: personForm.person_id, onChange: function (e) {
+                  setPersonForm(Object.assign({}, personForm, { person_id: e.target.value }));
+                } }, h("option", { value: "" }, "Link a person"), people.map(function (row) {
+                  return h("option", { key: row.id, value: row.id }, row.display_name);
+                })),
+                h("input", { className: inputCls, style: { maxWidth: "10rem" }, placeholder: "role", value: personForm.role,
+                  onChange: function (e) { setPersonForm(Object.assign({}, personForm, { role: e.target.value })); } }),
+                h("button", { className: primaryCls, type: "submit" }, "Link"))),
+            h("div", { className: "rounded-lg border p-4 space-y-2" },
+              h("div", { className: "text-sm font-medium" }, "Notes"),
+              (profile.knowledge || []).map(function (row) {
+                return h("div", { key: row.document_id, className: "flex items-center justify-between gap-2 text-sm" },
+                  h("span", null, row.title || "Untitled note"),
+                  h("button", { className: btnCls, type: "button", onClick: function () {
+                    send("DELETE", "/engagements/" + selected + "/knowledge/" + row.document_id)
+                      .then(function () { say("Note unlinked."); refresh(selected); })
+                      .catch(function (x) { say(x.message, true); });
+                  } }, "Unlink"));
+              }),
+              h("form", { onSubmit: linkNote, className: "flex gap-2" },
+                h("select", { className: inputCls, value: noteId, onChange: function (e) { setNoteId(e.target.value); } },
+                  h("option", { value: "" }, "Link a note"),
+                  notes.map(function (row) { return h("option", { key: row.id, value: row.id }, row.title || "Untitled"); })),
+                h("button", { className: primaryCls, type: "submit" }, "Link")))))),
+      h(Notice, { text: msg, error: err }));
+  }
+
   // ------------------------------------------------------------------ Health
   // Machine alerts: Beszel (VPS + desktop agents) and the stack watchdog, stored as
   // system-alert nudges. Graphs and thresholds live in Beszel itself.
@@ -3801,7 +4085,7 @@
     React.useEffect(load, []);
     return h("div", { className: "space-y-3" },
       h("div", { className: "flex items-center gap-2 flex-wrap" },
-        h("h2", { className: "text-lg font-semibold mr-2" }, "Health"),
+        h("h2", { className: "text-lg font-semibold mr-2" }, "PlatformHealth"),
         h("a", { className: primaryCls, href: BESZEL_URL, target: "_blank", rel: "noopener" }, "Open Beszel"),
         h("button", { className: btnCls, type: "button", onClick: load }, "Refresh")),
       h("p", { className: "text-xs text-muted-foreground" },
@@ -3840,8 +4124,8 @@
     }
     React.useEffect(loadCounts, []);
     const tabs = [["daily", "Daily"], ["today", "Today"], ["tasks", "Tasks"], ["review", "Review" + (pending ? " (" + pending + ")" : "")],
-                  ["planning", "Planning"],
-                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["health", "Health"], ["admin", "Admin"]];
+                  ["planning", "Planning"], ["engagements", "Engagements"],
+                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["health", "PlatformHealth"], ["admin", "Admin"]];
     return h("div", { className: "space-y-4 metis-root" },
       h("div", null,
         h("h1", { className: "text-xl font-semibold" }, "Metis"),
@@ -3855,6 +4139,7 @@
       view === "tasks" ? h(Tasks, { key: "k" + nonce }) : null,
       view === "review" ? h(Review, { onCounts: loadCounts }) : null,
       view === "planning" ? h(Planning, null) : null,
+      view === "engagements" ? h(Engagements, null) : null,
       view === "memories" ? h(Memories, null) : null,
       view === "about" ? h(About, null) : null,
       view === "people" ? h(People, { key: "p" + nonce, onOpenMap: function (node) { setMapCenter(node); setView("map"); } }) : null,

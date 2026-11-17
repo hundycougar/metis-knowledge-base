@@ -1276,6 +1276,178 @@ def planning_define(engine: str, body: dict) -> dict[str, object]:
     return _run_op("planning_define", {**body, "engine": engine})
 
 
+def _optional_uuid(body: dict, key: str) -> dict:
+    payload = dict(body)
+    if payload.get(key):
+        _require_uuid(payload[key], key)
+    return payload
+
+
+@router.get("/engagements")
+def engagements(status: str = "") -> dict[str, object]:
+    """Career clients. Reads go through the service, same as the Planning tab."""
+    args: dict[str, object] = {}
+    if status.strip():
+        args["status"] = status.strip()
+    return _run_op("engagements_list", args)
+
+
+@router.post("/engagements")
+def engagements_create(body: dict) -> dict[str, object]:
+    return _run_op("engagements_create", body)
+
+
+@router.get("/engagements/{client_id}")
+def engagements_get(client_id: str) -> dict[str, object]:
+    return _run_op("engagements_get", {"client_id": _require_uuid(client_id, "client_id")})
+
+
+@router.patch("/engagements/{client_id}")
+def engagements_update(client_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "engagements_update", {**body, "client_id": _require_uuid(client_id, "client_id")}
+    )
+
+
+@router.delete("/engagements/{client_id}")
+def engagements_delete(client_id: str) -> dict[str, object]:
+    return _run_op("engagements_delete", {"client_id": _require_uuid(client_id, "client_id")})
+
+
+@router.post("/engagements/{client_id}/wbs")
+def engagements_wbs_add(client_id: str, body: dict) -> dict[str, object]:
+    payload = _optional_uuid(body, "project_id")
+    return _run_op(
+        "engagements_wbs_add", {**payload, "client_id": _require_uuid(client_id, "client_id")}
+    )
+
+
+@router.patch("/engagements/{client_id}/wbs/{wbs_id}")
+def engagements_wbs_update(client_id: str, wbs_id: str, body: dict) -> dict[str, object]:
+    payload = _optional_uuid(body, "project_id")
+    return _run_op(
+        "engagements_wbs_update",
+        {
+            **payload,
+            "client_id": _require_uuid(client_id, "client_id"),
+            "wbs_id": _require_uuid(wbs_id, "wbs_id"),
+        },
+    )
+
+
+@router.delete("/engagements/{client_id}/wbs/{wbs_id}")
+def engagements_wbs_delete(client_id: str, wbs_id: str) -> dict[str, object]:
+    return _run_op(
+        "engagements_wbs_delete",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "wbs_id": _require_uuid(wbs_id, "wbs_id"),
+        },
+    )
+
+
+@router.post("/engagements/{client_id}/environments")
+def engagements_environment_add(client_id: str, body: dict) -> dict[str, object]:
+    payload = _optional_uuid(body, "project_id")
+    return _run_op(
+        "engagements_environment_add",
+        {**payload, "client_id": _require_uuid(client_id, "client_id")},
+    )
+
+
+@router.patch("/engagements/{client_id}/environments/{environment_id}")
+def engagements_environment_update(
+    client_id: str, environment_id: str, body: dict
+) -> dict[str, object]:
+    payload = _optional_uuid(body, "project_id")
+    return _run_op(
+        "engagements_environment_update",
+        {
+            **payload,
+            "client_id": _require_uuid(client_id, "client_id"),
+            "environment_id": _require_uuid(environment_id, "environment_id"),
+        },
+    )
+
+
+@router.delete("/engagements/{client_id}/environments/{environment_id}")
+def engagements_environment_delete(client_id: str, environment_id: str) -> dict[str, object]:
+    return _run_op(
+        "engagements_environment_delete",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "environment_id": _require_uuid(environment_id, "environment_id"),
+        },
+    )
+
+
+@router.post("/engagements/{client_id}/projects")
+def engagements_link_project(client_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "engagements_link_project",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "project_id": _require_uuid(body.get("project_id") or "", "project_id"),
+        },
+    )
+
+
+@router.delete("/engagements/{client_id}/projects/{project_id}")
+def engagements_unlink_project(client_id: str, project_id: str) -> dict[str, object]:
+    return _run_op(
+        "engagements_unlink_project",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "project_id": _require_uuid(project_id, "project_id"),
+        },
+    )
+
+
+@router.post("/engagements/{client_id}/people")
+def engagements_link_person(client_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "engagements_link_person",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "person_id": _require_uuid(body.get("person_id") or "", "person_id"),
+            "role": body.get("role"),
+        },
+    )
+
+
+@router.delete("/engagements/{client_id}/people/{person_id}")
+def engagements_unlink_person(client_id: str, person_id: str) -> dict[str, object]:
+    return _run_op(
+        "engagements_unlink_person",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "person_id": _require_uuid(person_id, "person_id"),
+        },
+    )
+
+
+@router.post("/engagements/{client_id}/knowledge")
+def engagements_link_knowledge(client_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "engagements_link_knowledge",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "document_id": _require_uuid(body.get("document_id") or "", "document_id"),
+        },
+    )
+
+
+@router.delete("/engagements/{client_id}/knowledge/{document_id}")
+def engagements_unlink_knowledge(client_id: str, document_id: str) -> dict[str, object]:
+    return _run_op(
+        "engagements_unlink_knowledge",
+        {
+            "client_id": _require_uuid(client_id, "client_id"),
+            "document_id": _require_uuid(document_id, "document_id"),
+        },
+    )
+
+
 @router.get("/sunday")
 def sunday() -> dict[str, object]:
     """System Sunday packet. The read does not file notes or write a calendar."""

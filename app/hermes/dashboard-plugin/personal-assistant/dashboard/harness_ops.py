@@ -69,7 +69,7 @@ def note_pdf(session, args):
 
 
 def system_alerts(session, args):
-    """Recent machine-health alerts (Beszel + watchdog), newest first, for the Health tab."""
+    """Recent machine-health alerts (Beszel + watchdog), newest first, for PlatformHealth."""
     from personal_assistant_api.nudges import NudgeRepository
     from personal_assistant_api.system_alerts import FEATURE
 
@@ -544,6 +544,122 @@ def planning_define(session, args):
     return _planning(session).set_definition(args.get("engine") or "", args.get("description"))
 
 
+def _engagements(session):
+    from personal_assistant_api.engagements import EngagementsService
+
+    return EngagementsService(CoreRepository(session), actor=ACTOR)
+
+
+def _present(args, *keys):
+    return {key: args[key] for key in keys if key in args}
+
+
+def engagements_list(session, args):
+    return _engagements(session).list_clients(status=args.get("status"))
+
+
+def engagements_get(session, args):
+    return _engagements(session).get_client(args["client_id"])
+
+
+def engagements_create(session, args):
+    return _engagements(session).create_client(
+        args.get("name") or "",
+        short_name=args.get("short_name"),
+        status=args.get("status") or "active",
+        notes=args.get("notes"),
+    )
+
+
+def engagements_update(session, args):
+    return _engagements(session).update_client(
+        args["client_id"], _present(args, "name", "short_name", "status", "notes")
+    )
+
+
+def engagements_delete(session, args):
+    return _engagements(session).delete_client(args["client_id"])
+
+
+def engagements_wbs_add(session, args):
+    fields = _present(
+        args,
+        "description",
+        "project_id",
+        "effective_from",
+        "effective_to",
+        "active",
+        "notes",
+    )
+    return _engagements(session).add_wbs(args["client_id"], args.get("code") or "", **fields)
+
+
+def engagements_wbs_update(session, args):
+    return _engagements(session).update_wbs(
+        args["client_id"],
+        args["wbs_id"],
+        _present(
+            args,
+            "code",
+            "description",
+            "project_id",
+            "effective_from",
+            "effective_to",
+            "active",
+            "notes",
+        ),
+    )
+
+
+def engagements_wbs_delete(session, args):
+    return _engagements(session).delete_wbs(args["client_id"], args["wbs_id"])
+
+
+def engagements_environment_add(session, args):
+    fields = _present(args, "url", "identifier", "project_id", "notes")
+    return _engagements(session).add_environment(
+        args["client_id"], args.get("name") or "", args.get("env_type") or "", **fields
+    )
+
+
+def engagements_environment_update(session, args):
+    return _engagements(session).update_environment(
+        args["client_id"],
+        args["environment_id"],
+        _present(args, "name", "env_type", "url", "identifier", "project_id", "notes"),
+    )
+
+
+def engagements_environment_delete(session, args):
+    return _engagements(session).delete_environment(args["client_id"], args["environment_id"])
+
+
+def engagements_link_project(session, args):
+    return _engagements(session).link_project(args["client_id"], args["project_id"])
+
+
+def engagements_unlink_project(session, args):
+    return _engagements(session).unlink_project(args["client_id"], args["project_id"])
+
+
+def engagements_link_person(session, args):
+    return _engagements(session).link_person(
+        args["client_id"], args["person_id"], role=args.get("role")
+    )
+
+
+def engagements_unlink_person(session, args):
+    return _engagements(session).unlink_person(args["client_id"], args["person_id"])
+
+
+def engagements_link_knowledge(session, args):
+    return _engagements(session).link_knowledge(args["client_id"], args["document_id"])
+
+
+def engagements_unlink_knowledge(session, args):
+    return _engagements(session).unlink_knowledge(args["client_id"], args["document_id"])
+
+
 def _sunday(session):
     from personal_assistant_api.sunday_review import SundayReviewService
 
@@ -799,6 +915,23 @@ OPS = {
     "planning_score": planning_score,
     "planning_focus": planning_focus,
     "planning_define": planning_define,
+    "engagements_list": engagements_list,
+    "engagements_get": engagements_get,
+    "engagements_create": engagements_create,
+    "engagements_update": engagements_update,
+    "engagements_delete": engagements_delete,
+    "engagements_wbs_add": engagements_wbs_add,
+    "engagements_wbs_update": engagements_wbs_update,
+    "engagements_wbs_delete": engagements_wbs_delete,
+    "engagements_environment_add": engagements_environment_add,
+    "engagements_environment_update": engagements_environment_update,
+    "engagements_environment_delete": engagements_environment_delete,
+    "engagements_link_project": engagements_link_project,
+    "engagements_unlink_project": engagements_unlink_project,
+    "engagements_link_person": engagements_link_person,
+    "engagements_unlink_person": engagements_unlink_person,
+    "engagements_link_knowledge": engagements_link_knowledge,
+    "engagements_unlink_knowledge": engagements_unlink_knowledge,
     "sunday_brief": sunday_brief,
     "sunday_plan": sunday_plan,
     "sunday_propose": sunday_propose,

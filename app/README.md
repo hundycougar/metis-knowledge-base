@@ -79,6 +79,7 @@ The architecture combines transactional truth in PostgreSQL, lexical/semantic me
 - `docs/16-scheduled-reviews.md`: Phase 10 review schedules, MCP-only state rules, and runtime verification.
 - `docs/17-hermes-plugins.md`: third-party Hermes plugins — daily use, operations, enabled/disabled state and the rules they follow.
 - `docs/plans/2026-11-12-meer-life-systems.md`: Meer life systems for Metis (Life Engines replace Areas, Thought Bank, DRIVE, System Sunday). Slice A is merged (migration `0038`). Slice B is merged (Planning tab, Life Engine scores, seasonal focus, note-mix, migration `0039`). Slice C (System Sunday, migration `0040`) is in the repo for review and is not deployed. Keep this plan, this README, `docs/16-scheduled-reviews.md`, and `docs/00-product-vision.md` current as slices ship.
+- `docs/plans/2026-11-17-engagements-and-platformhealth.md`: Career Engagements tab (clients, WBS codes, environment links, contacts, linked notes) and the machine-monitoring tab label rename to PlatformHealth. Migration `0041_engagements`. Not deployed. No knowledge notes are copied in this change.
 
 ## Web UI
 

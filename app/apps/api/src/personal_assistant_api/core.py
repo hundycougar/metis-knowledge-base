@@ -56,11 +56,24 @@ areas = Table(
     Column("parent_area_id", UUID_TYPE, ForeignKey("areas.id")),
     Column("slug", Text),
 )
+# Career clients. A project with client_id set is an engagement under that client.
+clients = Table(
+    "clients",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("short_name", Text),
+    Column("status", Text, nullable=False),
+    Column("notes", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
 projects = Table(
     "projects",
     metadata,
     Column("id", UUID_TYPE, ForeignKey("entities.id"), primary_key=True),
     Column("area_id", UUID_TYPE, ForeignKey("areas.id")),
+    Column("client_id", UUID_TYPE, ForeignKey("clients.id", ondelete="SET NULL")),
     Column("title", Text, nullable=False),
     Column("description", Text),
     Column("desired_outcome", Text),
@@ -690,6 +703,15 @@ class CoreRepository:
 
     def update(self, table: Table, identifier: UUID, values: dict[str, object]) -> None:
         self.session.execute(table.update().where(table.c.id == identifier).values(**values))
+
+    def delete(self, table: Table, identifier: UUID) -> None:
+        self.session.execute(delete(table).where(table.c.id == identifier))
+
+    def delete_matching(self, table: Table, filters: dict[str, object]) -> None:
+        statement = delete(table)
+        for field, value in filters.items():
+            statement = statement.where(table.c[field] == value)
+        self.session.execute(statement)
 
 
 class CoreService:

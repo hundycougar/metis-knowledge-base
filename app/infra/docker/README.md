@@ -70,7 +70,7 @@ generic://api:8000/capture/alert?template=json&disabletls=yes&@Authorization=Bea
 ```
 
 Responses: `201` recorded, `401` bad token, `422` invalid, `503` when `ALERT_TOKEN` (≥ 32 chars) is unset.
-The dashboard's **Health** tab lists recent alerts and links to Beszel.
+The dashboard's **PlatformHealth** tab lists recent alerts and links to Beszel.
 
 The host watchdog (`hermes/scripts/stack_healthcheck.py`, every 10 min) adds one more check of
 its own. When the shared Python image was built before an `apps/api` commit that is more than an

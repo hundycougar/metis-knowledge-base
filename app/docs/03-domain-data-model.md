@@ -96,6 +96,7 @@ Fields:
 - start date
 - target date
 - summary
+- client (nullable). When set, the project is an engagement under that Career client. Deleting the client clears the link and leaves the project.
 
 Statuses:
 
@@ -105,6 +106,20 @@ Statuses:
 - ON_HOLD
 - COMPLETED
 - CANCELLED
+
+## Client (Career engagements)
+
+A client is the Career place for one account. Existing projects (CCA, WA HBE, Arkansas – ARIES, and the rest) become engagements when `projects.client_id` points at the client. The column is nullable, so a project with no client is unchanged. Migration `0041_engagements` adds the tables and does not insert rows or copy knowledge notes.
+
+`clients`: id, name (unique, case-insensitive), short_name, status `active` or `past`, notes, timestamps.
+
+`client_wbs_codes`: client, optional project, code, description, effective_from, effective_to, active, notes.
+
+`client_environments`: client, optional project, name, env_type (`prod`, `dev`, `uat`, `sit`, `test`, `console`, `sharepoint`, `other`), url, identifier (an instance or account label), notes. Links and labels only. No password, secret, or credential column.
+
+`client_people`: client, person (the existing `people` row), role. People are not copied.
+
+`client_knowledge`: client, document (the existing knowledge document). Notes are not copied.
 
 ## Task
 

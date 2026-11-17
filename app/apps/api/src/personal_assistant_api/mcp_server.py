@@ -29,6 +29,7 @@ from personal_assistant_api.database import session_factory
 from personal_assistant_api.decision_review import DecisionReviewService
 from personal_assistant_api.email_read import EmailReader, accounts_from_environment
 from personal_assistant_api.embeddings import EmbeddingProvider
+from personal_assistant_api.engagements import EngagementsService
 from personal_assistant_api.knowledge_attachments import KnowledgeAttachmentService
 from personal_assistant_api.knowledge_context import KnowledgeContextBuilder, entity_labels
 from personal_assistant_api.knowledge_items import KnowledgeItemService
@@ -126,6 +127,15 @@ _TOOL_NAMES = {
     "assistant.planning.update",
     "assistant.planning.promote",
     "assistant.planning.discard",
+    "assistant.engagements.list",
+    "assistant.engagements.get",
+    "assistant.engagements.create",
+    "assistant.engagements.update",
+    "assistant.engagements.wbs.add",
+    "assistant.engagements.wbs.update",
+    "assistant.engagements.environment.add",
+    "assistant.engagements.environment.update",
+    "assistant.engagements.link",
     "assistant.note.index",
     "assistant.weekly_plan.get",
     "assistant.weekly_plan.set",
@@ -173,6 +183,8 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.engine.scores",
         "assistant.engine.focus",
         "assistant.planning.list",
+        "assistant.engagements.list",
+        "assistant.engagements.get",
         "assistant.weekly_plan.get",
         "assistant.sunday.brief",
         "assistant.calendar.propose",
@@ -400,6 +412,41 @@ class McpToolService(Protocol):
     def planning_promote(self, seed_id: str, kind: str) -> dict[str, object]: ...
 
     def planning_discard(self, seed_id: str) -> dict[str, object]: ...
+
+    def engagements_list(self, status: str | None) -> dict[str, object]: ...
+
+    def engagements_get(self, client_id: str) -> dict[str, object]: ...
+
+    def engagements_create(self, values: dict[str, object]) -> dict[str, object]: ...
+
+    def engagements_update(
+        self, client_id: str, changes: dict[str, object]
+    ) -> dict[str, object]: ...
+
+    def engagements_wbs_add(
+        self, client_id: str, values: dict[str, object]
+    ) -> dict[str, object]: ...
+
+    def engagements_wbs_update(
+        self, client_id: str, wbs_id: str, changes: dict[str, object]
+    ) -> dict[str, object]: ...
+
+    def engagements_environment_add(
+        self, client_id: str, values: dict[str, object]
+    ) -> dict[str, object]: ...
+
+    def engagements_environment_update(
+        self, client_id: str, environment_id: str, changes: dict[str, object]
+    ) -> dict[str, object]: ...
+
+    def engagements_link(
+        self,
+        client_id: str,
+        kind: str,
+        target_id: str,
+        role: str | None = None,
+        unlink: bool = False,
+    ) -> dict[str, object]: ...
 
     def weekly_plan_get(self) -> dict[str, object]: ...
 
@@ -707,6 +754,91 @@ class ApplicationMcpToolService:
         return cast(
             dict[str, object],
             _json_safe(self._planning().discard_seed(_parse_identifier(seed_id, "seed_id"))),
+        )
+
+    def _engagements(self) -> EngagementsService:
+        return EngagementsService(self.core_service.repository, actor=self.core_service.actor)
+
+    def engagements_list(self, status: str | None) -> dict[str, object]:
+        return cast(
+            dict[str, object], _json_safe(self._engagements().list_clients(status=status))
+        )
+
+    def engagements_get(self, client_id: str) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._engagements().get_client(client_id)))
+
+    def engagements_create(self, values: dict[str, object]) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._engagements().create_client(
+                    str(values["name"]),
+                    short_name=cast(str | None, values.get("short_name")),
+                    status=str(values.get("status") or "active"),
+                    notes=cast(str | None, values.get("notes")),
+                )
+            ),
+        )
+
+    def engagements_update(self, client_id: str, changes: dict[str, object]) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._engagements().update_client(client_id, changes)),
+        )
+
+    def engagements_wbs_add(self, client_id: str, values: dict[str, object]) -> dict[str, object]:
+        code = str(values["code"])
+        fields = {key: value for key, value in values.items() if key != "code"}
+        return cast(
+            dict[str, object], _json_safe(self._engagements().add_wbs(client_id, code, **fields))
+        )
+
+    def engagements_wbs_update(
+        self, client_id: str, wbs_id: str, changes: dict[str, object]
+    ) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._engagements().update_wbs(client_id, wbs_id, changes)),
+        )
+
+    def engagements_environment_add(
+        self, client_id: str, values: dict[str, object]
+    ) -> dict[str, object]:
+        name = str(values["name"])
+        env_type = str(values["env_type"])
+        fields = {
+            key: value for key, value in values.items() if key not in {"name", "env_type"}
+        }
+        return cast(
+            dict[str, object],
+            _json_safe(self._engagements().add_environment(client_id, name, env_type, **fields)),
+        )
+
+    def engagements_environment_update(
+        self, client_id: str, environment_id: str, changes: dict[str, object]
+    ) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._engagements().update_environment(client_id, environment_id, changes)
+            ),
+        )
+
+    def engagements_link(
+        self,
+        client_id: str,
+        kind: str,
+        target_id: str,
+        role: str | None = None,
+        unlink: bool = False,
+    ) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._engagements().link(
+                    client_id, kind, target_id, role=role, unlink=unlink
+                )
+            ),
         )
 
     def _sunday(self) -> SundayReviewService:
@@ -2777,6 +2909,254 @@ def build_server(
         """Discard an open planning seed James does not want to keep. The row stays for audit."""
         _parse_identifier(seed_id, "seed_id")
         return call_service(lambda service: service.planning_discard(seed_id))
+
+    @tool(name="assistant.engagements.list")
+    def engagements_list(status: str | None = None) -> dict[str, object]:
+        """List Career clients. Read-only.
+
+        status is active or past. Omit it to list every client. This does not create a
+        client or copy notes. Environment details are on assistant.engagements.get.
+        """
+        if status is not None:
+            _validate_text(status, "status", maximum_length=20)
+        return call_service(lambda service: service.engagements_list(status))
+
+    @tool(name="assistant.engagements.get")
+    def engagements_get(client_id: str) -> dict[str, object]:
+        """Read one Career client: engagements, WBS codes, environment links, contacts, notes.
+
+        Read-only. Engagements are existing projects linked to the client. Environment rows
+        are names, types, URLs, and labels. They never include a password or credential.
+        """
+        _parse_identifier(client_id, "client_id")
+        return call_service(lambda service: service.engagements_get(client_id))
+
+    @tool(name="assistant.engagements.create")
+    def engagements_create(
+        name: str,
+        short_name: str | None = None,
+        status: str = "active",
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Create a Career client from a name James gave. Do not invent clients or notes.
+
+        status is active or past. short_name is the label he uses (HBE, ARIES). This does
+        not link a project, a person, or a note.
+        """
+        _validate_text(name, "name", maximum_length=200)
+        _validate_text(status, "status", maximum_length=20)
+        if short_name is not None and short_name.strip():
+            _validate_text(short_name, "short_name", maximum_length=80)
+        if notes is not None and notes.strip():
+            _validate_text(notes, "notes", maximum_length=20_000)
+        values = {"name": name, "short_name": short_name, "status": status, "notes": notes}
+        return call_service(lambda service: service.engagements_create(values))
+
+    @tool(name="assistant.engagements.update")
+    def engagements_update(
+        client_id: str,
+        name: str | None = None,
+        short_name: str | None = None,
+        status: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Update a Career client with words James gave. Only supplied fields change."""
+        _parse_identifier(client_id, "client_id")
+        changes: dict[str, object] = {}
+        if name is not None:
+            _validate_text(name, "name", maximum_length=200)
+            changes["name"] = name
+        if short_name is not None:
+            if short_name.strip():
+                _validate_text(short_name, "short_name", maximum_length=80)
+            changes["short_name"] = short_name
+        if status is not None:
+            _validate_text(status, "status", maximum_length=20)
+            changes["status"] = status
+        if notes is not None:
+            if notes.strip():
+                _validate_text(notes, "notes", maximum_length=20_000)
+            changes["notes"] = notes
+        if not changes:
+            raise ValidationError("At least one client change is required")
+        return call_service(lambda service: service.engagements_update(client_id, changes))
+
+    @tool(name="assistant.engagements.wbs.add")
+    def engagements_wbs_add(
+        client_id: str,
+        code: str,
+        description: str | None = None,
+        project_id: str | None = None,
+        effective_from: str | None = None,
+        effective_to: str | None = None,
+        active: bool = True,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Add a WBS charge code James stated for a Career client. Do not invent the code."""
+        _parse_identifier(client_id, "client_id")
+        _validate_text(code, "code", maximum_length=100)
+        if not isinstance(active, bool):
+            raise ValidationError("active must be true or false")
+        if project_id is not None and project_id.strip():
+            _parse_identifier(project_id, "project_id")
+        values: dict[str, object] = {"code": code, "active": active}
+        if description is not None:
+            values["description"] = description
+        if project_id is not None:
+            values["project_id"] = project_id or None
+        if effective_from is not None:
+            values["effective_from"] = effective_from
+        if effective_to is not None:
+            values["effective_to"] = effective_to
+        if notes is not None:
+            values["notes"] = notes
+        return call_service(lambda service: service.engagements_wbs_add(client_id, values))
+
+    @tool(name="assistant.engagements.wbs.update")
+    def engagements_wbs_update(
+        client_id: str,
+        wbs_id: str,
+        code: str | None = None,
+        description: str | None = None,
+        project_id: str | None = None,
+        effective_from: str | None = None,
+        effective_to: str | None = None,
+        active: bool | None = None,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Edit a WBS code with values James gave. Only supplied fields change."""
+        _parse_identifier(client_id, "client_id")
+        _parse_identifier(wbs_id, "wbs_id")
+        changes: dict[str, object] = {}
+        if code is not None:
+            _validate_text(code, "code", maximum_length=100)
+            changes["code"] = code
+        if description is not None:
+            changes["description"] = description
+        if project_id is not None:
+            if project_id.strip():
+                _parse_identifier(project_id, "project_id")
+            changes["project_id"] = project_id or None
+        if effective_from is not None:
+            changes["effective_from"] = effective_from
+        if effective_to is not None:
+            changes["effective_to"] = effective_to
+        if active is not None:
+            if not isinstance(active, bool):
+                raise ValidationError("active must be true or false")
+            changes["active"] = active
+        if notes is not None:
+            changes["notes"] = notes
+        if not changes:
+            raise ValidationError("At least one WBS change is required")
+        return call_service(
+            lambda service: service.engagements_wbs_update(client_id, wbs_id, changes)
+        )
+
+    @tool(name="assistant.engagements.environment.add")
+    def engagements_environment_add(
+        client_id: str,
+        name: str,
+        env_type: str,
+        url: str | None = None,
+        identifier: str | None = None,
+        project_id: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Add an environment link James named. Store the URL and label only, never a password.
+
+        env_type is prod, dev, uat, sit, test, console, sharepoint, or other. identifier is
+        an instance or account label, not a secret.
+        """
+        _parse_identifier(client_id, "client_id")
+        _validate_text(name, "name", maximum_length=200)
+        _validate_text(env_type, "env_type", maximum_length=20)
+        if url is not None and url.strip():
+            _validate_text(url, "url", maximum_length=2_000)
+        if identifier is not None and identifier.strip():
+            _validate_text(identifier, "identifier", maximum_length=200)
+        if project_id is not None and project_id.strip():
+            _parse_identifier(project_id, "project_id")
+        values: dict[str, object] = {"name": name, "env_type": env_type}
+        if url is not None:
+            values["url"] = url
+        if identifier is not None:
+            values["identifier"] = identifier
+        if project_id is not None:
+            values["project_id"] = project_id or None
+        if notes is not None:
+            values["notes"] = notes
+        return call_service(lambda service: service.engagements_environment_add(client_id, values))
+
+    @tool(name="assistant.engagements.environment.update")
+    def engagements_environment_update(
+        client_id: str,
+        environment_id: str,
+        name: str | None = None,
+        env_type: str | None = None,
+        url: str | None = None,
+        identifier: str | None = None,
+        project_id: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, object]:
+        """Edit an environment link James described. Only supplied fields change. No passwords."""
+        _parse_identifier(client_id, "client_id")
+        _parse_identifier(environment_id, "environment_id")
+        changes: dict[str, object] = {}
+        if name is not None:
+            _validate_text(name, "name", maximum_length=200)
+            changes["name"] = name
+        if env_type is not None:
+            _validate_text(env_type, "env_type", maximum_length=20)
+            changes["env_type"] = env_type
+        if url is not None:
+            if url.strip():
+                _validate_text(url, "url", maximum_length=2_000)
+            changes["url"] = url
+        if identifier is not None:
+            if identifier.strip():
+                _validate_text(identifier, "identifier", maximum_length=200)
+            changes["identifier"] = identifier
+        if project_id is not None:
+            if project_id.strip():
+                _parse_identifier(project_id, "project_id")
+            changes["project_id"] = project_id or None
+        if notes is not None:
+            changes["notes"] = notes
+        if not changes:
+            raise ValidationError("At least one environment change is required")
+        return call_service(
+            lambda service: service.engagements_environment_update(
+                client_id, environment_id, changes
+            )
+        )
+
+    @tool(name="assistant.engagements.link")
+    def engagements_link(
+        client_id: str,
+        kind: str,
+        target_id: str,
+        role: str | None = None,
+        unlink: bool = False,
+    ) -> dict[str, object]:
+        """Link or unlink a project, person, or knowledge note on a Career client.
+
+        kind is project, person, or knowledge. target_id is that row's id. role is only
+        for a person. unlink true removes the link. Projects are engagements; people and
+        notes are not copied. Do not put a password in role or anywhere else.
+        """
+        _parse_identifier(client_id, "client_id")
+        _parse_identifier(target_id, "target_id")
+        _validate_text(kind, "kind", maximum_length=20)
+        if role is not None and len(role) > 200:
+            raise ValidationError("role must not exceed 200 characters")
+        if not isinstance(unlink, bool):
+            raise ValidationError("unlink must be true or false")
+        return call_service(
+            lambda service: service.engagements_link(
+                client_id, kind, target_id, role=role, unlink=unlink
+            )
+        )
 
     @tool(name="assistant.weekly_plan.get")
     def weekly_plan_get() -> dict[str, object]:

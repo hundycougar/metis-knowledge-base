@@ -121,6 +121,10 @@ class RecordingRepository(CoreRepository):
         identifier = values.get("id")
         if identifier is None and "depends_on_task_id" in values:
             identifier = (values["task_id"], values["depends_on_task_id"])
+        elif identifier is None and "client_id" in values and "person_id" in values:
+            identifier = (values["client_id"], values["person_id"])
+        elif identifier is None and "client_id" in values and "document_id" in values:
+            identifier = (values["client_id"], values["document_id"])
         elif identifier is None and "person_id" in values and "tag_id" not in values:
             link = "task_id" if "task_id" in values else "project_id"
             identifier = (values[link], values["person_id"])  # type: ignore[index]
@@ -241,6 +245,16 @@ class RecordingRepository(CoreRepository):
 
     def update(self, table: Table, identifier: UUID, values: dict[str, object]) -> None:
         self.rows[table.name][identifier].update(deepcopy(values))
+
+    def delete(self, table: Table, identifier: UUID) -> None:
+        self.rows[table.name].pop(identifier, None)
+
+    def delete_matching(self, table: Table, filters: dict[str, object]) -> None:
+        self.rows[table.name] = {
+            key: row
+            for key, row in self.rows[table.name].items()
+            if not all(row.get(field) == value for field, value in filters.items())
+        }
 
 
 def test_update_task_persists_requested_fields_and_audits_before_after_state() -> None:

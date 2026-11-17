@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-17 — Cursor Grok — Engagements and PlatformHealth
+
+- Why: James wants one Career profile per client (WBS, environment links, contacts, notes) and the machine-monitoring tab labeled PlatformHealth. One review PR. Do not merge or deploy.
+- Now: migration `0041_engagements` (after `0040_system_sunday`) adds clients and child tables and a nullable `projects.client_id`. It inserts nothing and has no credential columns. Existing projects stay unlinked until he links them. No knowledge notes are copied. MCP full tools 93, focus-lens reads 39. Tab id `health` and `GET /health/alerts` are unchanged.
+- Evidence: `uv run python -m pytest tests/test_engagements.py` plus the MCP allowlist test. New tests pass. `ruff check` on the new module and `api.py` is clean. `mcp_server.py` still has the pre-existing import-order and two line-length findings.
+- Loose ends: do not seed clients or copy notes that may contain credentials. `metis-ui-tabcheck.py` is not in this repo.
+
 ## 2026-11-13 — Cursor Grok — Meer life systems, Slice C
 
 - Why: James approved System Sunday as one review PR. Do not merge or deploy.
