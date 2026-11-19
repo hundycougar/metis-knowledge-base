@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-19 — Cursor Grok — Kayak travel sync
+
+- Why: The November 2026 Arlington flights are on the work calendar as Kayak for Business events. The travel sync only kept Outlook titles, so the Travel tab stayed empty.
+- Now: `metis_travel_sync.py` in `app/hermes/scripts` and `hermes-scripts` accepts those flight titles, maps `AA` to `american`, uses the America/Chicago date of the event start, and reads a labeled confirmation code from the notes. Outlook parsing is unchanged. No schema change. The host file that `metis_travel_sync.sh` execs still has to be replaced. Backfill is `--since 2026-11-01`.
+- Evidence: `python3 -m pytest app/hermes/tests/test_metis_travel_sync.py` — 28 passed. Ruff is clean on the touched Python files.
+- Loose ends: do not merge or deploy. Kayak hotel and car events are still ignored. An Uber on a day with no flight and no stored stay stays PERSONAL. Airline codes other than AA, AS, B6, DL, UA, and WN are reported, not stored.
+
 ## 2026-11-17 — Cursor Grok — Engagements and PlatformHealth
 
 - Why: James wants one Career profile per client (WBS, environment links, contacts, notes) and the machine-monitoring tab labeled PlatformHealth. One review PR. Do not merge or deploy.

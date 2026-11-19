@@ -2,10 +2,12 @@
 """Push flights and hotel stays from the work calendar into Metis (Hermes script-only cron).
 
 Outlook adds bookings from work email to the work calendar ("United Airlines flight 1949 to
-Houston (CFHBNT)", "The Westin … check in"), with details in the notes. This reads them from the
-Mac (EventKit via HostInclusion, like mac_calendar.py) for a window around today and replaces
-that window in Metis, so cancelled bookings drop out. Silent on success and when the Mac is
-offline; prints only real problems (delivered to Discord).
+Houston (CFHBNT)", "The Westin … check in"), with details in the notes. Kayak for Business adds
+flight events ("[EXT] CHANGED: AA 5424 PNS→DCA, dep 6:20 AM · Arlington Trip [KAYAK for Business
+Calendar]"); the airports are in the title and the confirmation code, when there is one, is in
+the notes. This reads them from the Mac (EventKit via HostInclusion, like mac_calendar.py) for a
+window around today and replaces that window in Metis, so cancelled bookings drop out. Silent
+on success and when the Mac is offline; prints only real problems (delivered to Discord).
 
 The first successful run backfills from BACKFILL_FROM (marker file); later runs cover the window.
 Manual backfill: metis_travel_sync.py --since 2026-01-01
@@ -36,6 +38,30 @@ _FLIGHT = re.compile(
     r"^(?P<airline>.+?) flight (?P<number>[A-Z0-9]{1,5}) to .+? \((?P<conf>[A-Z0-9]{5,8})\)$"
 )
 _AIRLINE_SUFFIX = re.compile(r"\s+(air ?lines|airways)$", re.I)
+# [EXT] and CHANGED: are optional. Hotel and car events on this calendar do not match.
+_KAYAK_MARK = re.compile(r"\[KAYAK for Business Calendar\]\s*$", re.I)
+_KAYAK_FLIGHT = re.compile(
+    r"^(?:\[EXT\]\s+)?"
+    r"(?:CHANGED:\s+)?"
+    r"(?P<airline>[A-Z0-9]{2})\s+(?P<number>\d{1,4}[A-Z]?)\s+"
+    r"(?P<origin>[A-Z]{3})\s*(?:→|->)\s*(?P<destination>[A-Z]{3})\b"
+)
+_CONFIRMATION = re.compile(
+    r"\b(?:confirmation(?:\s+(?:code|number))?|record locator|"
+    r"booking (?:reference|code)|pnr)\b"
+    r"\s*(?:is|[:#-])?\s*(?P<code>[A-Z0-9]{5,8})\b",
+    re.I,
+)
+# Kayak titles use the IATA code. Slugs match airline_slug and the Gmail provider
+# ("AA" -> "american"). An unmapped code is reported so one bad row cannot fail the push.
+_IATA_AIRLINES = {
+    "AA": "american",
+    "AS": "alaska",
+    "B6": "jetblue",
+    "DL": "delta",
+    "UA": "united",
+    "WN": "southwest",
+}
 _DEPARTS = re.compile(
     r"Departs at [^()]*?on \w+, (?P<day>\w+ \d{1,2}, \d{4}) from [^()]*\((?P<code>[A-Z]{3})\)"
 )
@@ -59,7 +85,7 @@ store.requestFullAccessToEvents { granted, err in
     var out: [[String: Any]] = []
     for ev in store.events(matching: pred) {
         let t = ev.title ?? ""
-        let travel = t.range(of: " flight .+ to .+\\(|check in$",
+        let travel = t.range(of: " flight .+ to .+\\(|check in$|KAYAK for Business",
                              options: [.regularExpression, .caseInsensitive])
         if travel == nil { continue }
         out.append(["title": t, "start": iso.string(from: ev.startDate),
@@ -85,9 +111,50 @@ def airline_slug(name: str) -> str:
     return re.sub(r"[^a-z]+", "-", _AIRLINE_SUFFIX.sub("", name.strip()).lower()).strip("-")
 
 
+def _airline_code(code: str, title: str) -> str:
+    """'AA' -> 'american'. Anything else is a parse failure, not a guessed slug."""
+    slug = _IATA_AIRLINES.get(code.upper())
+    if not slug:
+        raise ValueError(f"unknown airline code {code}: {title}")
+    return slug
+
+
+def _kayak_flight(event: dict, title: str) -> dict | None:
+    """One Kayak for Business flight. None when that calendar's event is a hotel or car."""
+    match = _KAYAK_FLIGHT.match(title)
+    if not match:
+        return None
+    start = str(event.get("start") or "")
+    try:
+        parsed = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ValueError(f"bad flight start: {title}") from error
+    if parsed.tzinfo is None:
+        raise ValueError(f"flight start has no timezone: {title}")
+    notes = " ".join(event.get("notes", "").split())
+    code = _CONFIRMATION.search(notes)
+    # EventKit stamps are UTC. 6:48 PM in Chicago is already the next Zulu day, and the
+    # title's "dep 7:48 PM" is the origin airport's clock, so the flight date is the start
+    # in America/Chicago.
+    return {
+        "airline": _airline_code(match["airline"], title),
+        "flight_number": match["number"],
+        "confirmation_code": code["code"].upper() if code else None,
+        "date": parsed.astimezone(TZ).date().isoformat(),
+        "origin": match["origin"],
+        "destination": match["destination"],
+        "departs_at": event["start"],
+        "arrives_at": event.get("end"),
+        "evidence": event["title"],
+    }
+
+
 def parse_flight(event: dict) -> dict | None:
-    """One Outlook flight event -> a Metis flight; None when it is not a flight event."""
-    match = _FLIGHT.match(event["title"].strip())
+    """One calendar flight -> a Metis flight; None when it is not a flight event."""
+    title = event["title"].strip()
+    if _KAYAK_MARK.search(title):
+        return _kayak_flight(event, title)
+    match = _FLIGHT.match(title)
     if not match:
         return None
     notes = " ".join(event.get("notes", "").split())
