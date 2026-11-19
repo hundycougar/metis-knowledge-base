@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-19 — Cursor Grok — Travel tab shows every item
+
+- Why: James wants every travel item on the Travel tab and will mark work versus personal himself. The tab opened on Work. A charge was guessed WORK only when it matched a work flight or stay by date or confirmation, so a $42 American seat fee the day before the flight was PERSONAL and hidden.
+- Now: The tab opens on All. Migration `0042_travel_scope_override` (after `0041_engagements`) adds nullable `scope_override` on flights, hotel stays, and charges. The guess stays put. Filters, the CSV, and `assistant.travel.trips` use his tag when set. Calendar and Gmail sync do not write the column. Each row has a Work/Personal control. `PUT /travel/{kind}/{id}/scope` and MCP `assistant.travel.set_scope` save it (audit `travel.scope_set`). Full MCP tool count is 94. The read-only set stays 39.
+- Evidence: `uv run python -m pytest` in `app/apps/api`. New travel tests pass. The same four failures as main remain (`test_commitments_become_idempotent_captures_with_provenance`, `test_urgent_nudge_pushes_now_with_signed_feedback_buttons`, and the two recurring-task tests in `test_task_planning_fields.py`). Ruff is clean on the files this change owns. `mcp_server.py` still has the pre-existing import-order finding and two line-length findings. `node --check` on `dist/index.js` passed. Alembic rendered the `0041:0042` SQL. The migration was not applied.
+- Loose ends: do not merge or deploy. November 2026 was not opened here. The root README still says 52 MCP tools; that count was already stale.
+
 ## 2026-11-19 — Cursor Grok — Kayak travel sync
 
 - Why: The November 2026 Arlington flights are on the work calendar as Kayak for Business events. The travel sync only kept Outlook titles, so the Travel tab stayed empty.

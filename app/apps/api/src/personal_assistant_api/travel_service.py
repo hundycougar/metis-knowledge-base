@@ -18,6 +18,9 @@ _IATA = re.compile(r"[A-Z]{3}")
 _SOURCE = re.compile(r"[a-z0-9-]{1,40}")
 SCOPES = frozenset({"WORK", "PERSONAL"})
 CHARGE_KINDS = frozenset({"airline", "ride"})
+# Manual tags live in scope_override. These names are the only tables that column is written on.
+_SCOPE_TABLE = {"flight": "flights", "stay": "hotel_stays", "charge": "travel_charges"}
+_EFFECTIVE_SCOPE = "COALESCE(scope_override, scope)"
 
 
 def _optional(value: object, limit: int) -> str | None:
@@ -247,6 +250,48 @@ class TravelService:
         )
         return {**flight, "id": str(flight_id), "not_flown": not_flown}
 
+    def set_scope(
+        self, kind: str, item_id: UUID, scope: str, actor: AuditActor
+    ) -> dict[str, object]:
+        """Save James's work/personal tag. Re-syncs keep writing the guess and never this column."""
+        table = _SCOPE_TABLE.get(kind)
+        if table is None:
+            raise ValidationError("kind must be flight, stay or charge")
+        if scope not in SCOPES:
+            raise ValidationError("scope must be WORK or PERSONAL")
+        row = (
+            self.session.execute(
+                text(
+                    f"""
+                    UPDATE {table} SET scope_override = :scope WHERE id = :id
+                    RETURNING id
+                    """
+                ),
+                {"id": item_id, "scope": scope},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise NotFoundError(f"{kind} not found")
+        self.session.execute(
+            text(
+                """
+                INSERT INTO audit_events (id, entity_id, actor_type, actor_id, action,
+                    before_state, after_state, reason, created_at)
+                VALUES (:id, NULL, :actor_type, :actor_id, 'travel.scope_set', NULL,
+                    CAST(:after_state AS jsonb), NULL, now())
+                """
+            ),
+            {
+                "id": uuid4(),
+                "actor_type": actor.actor_type,
+                "actor_id": actor.actor_id,
+                "after_state": json.dumps({"id": str(item_id), "kind": kind, "scope": scope}),
+            },
+        )
+        return {"id": str(item_id), "kind": kind, "scope": scope}
+
     def record_gmail(
         self, stays: list[dict[str, object]], charges: list[dict[str, object]]
     ) -> dict[str, int]:
@@ -310,20 +355,23 @@ class TravelService:
     def trips(self, start: date, end: date, scope: str | None = None) -> dict[str, object]:
         """Flights between two dates (inclusive), hotel stays overlapping them, and charges.
 
-        scope: WORK or PERSONAL to filter, None for everything.
+        scope: WORK or PERSONAL to filter, None for everything. The filter and the returned
+        ``scope`` are the effective tag: ``scope_override`` when James set one, otherwise the
+        automatic guess. Each row includes ``id`` so that tag can be changed.
         """
         if end < start:
             raise ValidationError("end must not be before start")
         if scope is not None and scope not in SCOPES:
             raise ValidationError("scope must be WORK or PERSONAL")
         window = {"start": start, "end": end, "scope": scope}
-        only = " AND (CAST(:scope AS text) IS NULL OR scope = :scope)"
+        only = f" AND (CAST(:scope AS text) IS NULL OR {_EFFECTIVE_SCOPE} = :scope)"
+        shown = f"{_EFFECTIVE_SCOPE} AS scope"
         flights = self.session.execute(
             text(
-                """
-                SELECT airline, flight_date, origin, destination, flight_number,
+                f"""
+                SELECT id, airline, flight_date, origin, destination, flight_number,
                     confirmation_code, departs_at, arrives_at, fare_total, currency, not_flown,
-                    scope, synced_at
+                    {shown}, synced_at
                 FROM flights WHERE flight_date BETWEEN :start AND :end"""
                 + only
                 + " ORDER BY flight_date, departs_at NULLS LAST, airline, origin"
@@ -332,9 +380,9 @@ class TravelService:
         ).mappings()
         stays = self.session.execute(
             text(
-                """
-                SELECT hotel, address, check_in, check_out, confirmation_code, total, currency,
-                    scope, synced_at
+                f"""
+                SELECT id, hotel, address, check_in, check_out, confirmation_code, total,
+                    currency, {shown}, synced_at
                 FROM hotel_stays WHERE check_in <= :end AND check_out >= :start"""
                 + only
                 + " ORDER BY check_in, hotel"
@@ -343,9 +391,9 @@ class TravelService:
         ).mappings()
         charges = self.session.execute(
             text(
-                """
-                SELECT kind, provider, charge_date, description, confirmation_code, total,
-                    currency, scope
+                f"""
+                SELECT id, kind, provider, charge_date, description, confirmation_code, total,
+                    currency, {shown}
                 FROM travel_charges_scoped WHERE charge_date BETWEEN :start AND :end"""
                 + only
                 + " ORDER BY charge_date, kind, description"
@@ -407,6 +455,6 @@ def _json_row(row: object) -> dict[str, object]:
     return {
         key: value.isoformat()
         if isinstance(value, (date, datetime))
-        else (str(value) if isinstance(value, Decimal) else value)
+        else (str(value) if isinstance(value, (Decimal, UUID)) else value)
         for key, value in dict(row).items()  # type: ignore[call-overload]
     }

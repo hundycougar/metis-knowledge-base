@@ -1958,7 +1958,8 @@ def map_search(q: str = "") -> dict[str, object]:
 def travel(start: str, end: str, scope: str = "ALL") -> dict[str, object]:
     """Flights in a date range (inclusive), hotel stays overlapping it, and travel charges.
 
-    scope: WORK, PERSONAL or ALL. Charge scope comes from the travel_charges_scoped view.
+    scope: WORK, PERSONAL or ALL. The tag is scope_override when James set one, otherwise the
+    automatic guess (for a charge, the travel_charges_scoped view).
     """
     try:
         first, last = date.fromisoformat(start), date.fromisoformat(end)
@@ -1969,20 +1970,24 @@ def travel(start: str, end: str, scope: str = "ALL") -> dict[str, object]:
     if scope not in ("WORK", "PERSONAL", "ALL"):
         raise HTTPException(400, "scope must be WORK, PERSONAL or ALL")
     a, b = first.isoformat(), last.isoformat()
-    only = "" if scope == "ALL" else f" and scope = '{scope}'"
+    shown = "coalesce(scope_override, scope) as scope"
+    only = "" if scope == "ALL" else f" and coalesce(scope_override, scope) = '{scope}'"
     return _query_json(
         "select json_build_object('flights', coalesce((select json_agg(row_to_json(x)) from ("
         " select id, airline, flight_date, origin, destination, flight_number, confirmation_code,"
-        " departs_at, arrives_at, fare_total, currency, not_flown, scope from flights"
+        " departs_at, arrives_at, fare_total, currency, not_flown, "
+        f"{shown} from flights"
         f" where flight_date between '{a}' and '{b}'{only}"
         " order by flight_date, departs_at nulls last, airline) x), '[]'::json),"
         " 'stays', coalesce((select json_agg(row_to_json(y)) from ("
-        " select hotel, address, check_in, check_out, confirmation_code, total, currency, scope"
+        " select id, hotel, address, check_in, check_out, confirmation_code, total, currency, "
+        f"{shown}"
         f" from hotel_stays where check_in <= '{b}' and check_out >= '{a}'{only}"
         " order by check_in) y), '[]'::json),"
         " 'charges', coalesce((select json_agg(row_to_json(z)) from ("
-        " select kind, provider, charge_date, description, confirmation_code, total, currency,"
-        f" scope from travel_charges_scoped where charge_date between '{a}' and '{b}'{only}"
+        " select id, kind, provider, charge_date, description, confirmation_code, total,"
+        f" currency, {shown} from travel_charges_scoped"
+        f" where charge_date between '{a}' and '{b}'{only}"
         " order by charge_date, description) z), '[]'::json),"
         " 'last_synced', (select max(t) from (select max(synced_at) as t from flights"
         " union all select max(synced_at) from hotel_stays"
@@ -2000,4 +2005,21 @@ def set_flight_not_flown(flight_id: str, body: NotFlown) -> dict[str, object]:
     return _run_op(
         "set_flight_not_flown",
         {"flight_id": _require_uuid(flight_id, "flight_id"), "not_flown": body.not_flown},
+    )
+
+
+class TravelScope(BaseModel):
+    scope: str
+
+
+@router.put("/travel/{kind}/{item_id}/scope")
+def set_travel_scope(kind: str, item_id: str, body: TravelScope) -> dict[str, object]:
+    """Save James's work or personal tag. Re-syncs do not overwrite it."""
+    if kind not in ("flight", "stay", "charge"):
+        raise HTTPException(400, "kind must be flight, stay or charge")
+    if body.scope not in ("WORK", "PERSONAL"):
+        raise HTTPException(400, "scope must be WORK or PERSONAL")
+    return _run_op(
+        "set_travel_scope",
+        {"kind": kind, "item_id": _require_uuid(item_id, "item_id"), "scope": body.scope},
     )

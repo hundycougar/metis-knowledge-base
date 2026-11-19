@@ -3151,6 +3151,7 @@
   // Flights and hotel stays Outlook added to the work calendar (metis_travel_sync.py), plus
   // hotel totals and charges (AA extras, Uber) from personal Gmail (travel_email.py), for
   // expense reports. Booked, not proof of travel; corporate ticket fares are not included.
+  // The month opens on every item. Work/Personal is a tag James can change; re-syncs keep it.
   const AIRLINES = { united: "United", american: "American", delta: "Delta" };
   function airlineName(slug) {
     return AIRLINES[slug] || slug.split("-").map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(" ");
@@ -3200,7 +3201,7 @@
 
   function Travel() {
     const [month, setMonth] = React.useState(new Date().toISOString().slice(0, 7));
-    const [scope, setScope] = React.useState("WORK");
+    const [scope, setScope] = React.useState("ALL");
     const [data, setData] = React.useState(null);
     const [err, setErr] = React.useState("");
     React.useEffect(function () {
@@ -3211,9 +3212,28 @@
     const flights = (data && data.flights) || [];
     const stays = (data && data.stays) || [];
     const charges = (data && data.charges) || [];
-    const badge = function (item) {
-      return scope === "ALL" && item.scope === "PERSONAL" ? h("span", { className: "metis-badge", style: { marginLeft: ".4rem" } }, "personal") : null;
-    };
+    function setItemScope(kind, item, next) {
+      setErr("");
+      api("/travel/" + kind + "/" + item.id + "/scope", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: next }) })
+        .then(function (r) {
+          const key = kind === "flight" ? "flights" : kind === "stay" ? "stays" : "charges";
+          setData(Object.assign({}, data, { [key]: data[key].flatMap(function (x) {
+            if (x.id !== item.id) return [x];
+            if (scope !== "ALL" && r.scope !== scope) return [];
+            return [Object.assign({}, x, { scope: r.scope })];
+          }) }));
+        })
+        .catch(function (e) { setErr(e.message); });
+    }
+    function scopeTag(kind, item) {
+      const next = item.scope === "PERSONAL" ? "WORK" : "PERSONAL";
+      const label = item.scope === "PERSONAL" ? "Personal" : "Work";
+      return h("button", { className: "rounded-md border px-2 py-0.5 text-xs", type: "button",
+        style: { marginLeft: ".4rem" },
+        title: next === "WORK" ? "Mark as work" : "Mark as personal",
+        onClick: function () { setItemScope(kind, item, next); } }, label);
+    }
     const flown = flights.filter(function (f) { return !f.not_flown; });
     function toggleFlown(f) {
       setErr("");
@@ -3261,10 +3281,10 @@
       stays.length ? h("div", { className: "metis-task-table" },
         h("div", { className: "metis-group-header" }, "Hotels"),
         stays.map(function (s) {
-          return h("div", { key: s.hotel + s.check_in, className: "metis-task-row", style: { cursor: "default" } },
+          return h("div", { key: s.id || s.hotel + s.check_in, className: "metis-task-row", style: { cursor: "default" } },
             h("div", { className: "text-sm font-medium", style: { minWidth: "9rem" } },
               shortDate(s.check_in) + " – " + shortDate(s.check_out)),
-            h("div", { className: "text-sm", style: { flex: 1 } }, s.hotel, badge(s),
+            h("div", { className: "text-sm", style: { flex: 1 } }, s.hotel, scopeTag("stay", s),
               s.address ? h("div", { className: "text-xs text-muted-foreground" }, s.address) : null),
             h("div", { className: "text-sm text-muted-foreground" },
               [plural(nights(s), "night"), s.confirmation_code ? "Conf " + s.confirmation_code : null].filter(Boolean).join(" · ")),
@@ -3282,7 +3302,7 @@
                 h("div", { className: "text-sm font-medium", style: { minWidth: "6rem", textDecoration: f.not_flown ? "line-through" : "none" } }, f.origin + " → " + f.destination),
                 h("div", { className: "text-sm", style: { minWidth: "7rem" } }, airlineName(f.airline) + (f.flight_number ? " " + f.flight_number : "")),
                 h("div", { className: "text-sm text-muted-foreground", style: { flex: 1 } },
-                  f.confirmation_code ? "Conf " + f.confirmation_code : "", badge(f)),
+                  f.confirmation_code ? "Conf " + f.confirmation_code : "", scopeTag("flight", f)),
                 h("div", { className: "text-sm" }, f.fare_total != null ? f.fare_total + " " + (f.currency || "") : ""),
                 h("button", { className: "rounded-md border px-2 py-0.5 text-xs", type: "button",
                   title: f.not_flown ? "Count this flight again" : "Booked but not taken: leave it out of the CSV",
@@ -3292,10 +3312,10 @@
       charges.length ? h("div", { className: "metis-task-table" },
         h("div", { className: "metis-group-header" }, h("span", null, "Charges"), h("span", null, sumByCurrency(charges))),
         charges.map(function (c, i) {
-          return h("div", { key: c.charge_date + c.description + i, className: "metis-task-row", style: { cursor: "default" } },
+          return h("div", { key: c.id || c.charge_date + c.description + i, className: "metis-task-row", style: { cursor: "default" } },
             h("div", { className: "text-sm text-muted-foreground", style: { minWidth: "4.5rem" } }, shortDate(c.charge_date)),
             h("div", { className: "text-sm", style: { minWidth: "7rem" } }, c.kind === "ride" ? "Uber" : airlineName(c.provider)),
-            h("div", { className: "text-sm", style: { flex: 1 } }, c.description, badge(c)),
+            h("div", { className: "text-sm", style: { flex: 1 } }, c.description, scopeTag("charge", c)),
             h("div", { className: "text-sm", style: { minWidth: "5rem", textAlign: "right" } }, money(c.total, c.currency)));
         })) : null);
   }
