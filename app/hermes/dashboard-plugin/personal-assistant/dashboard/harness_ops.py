@@ -850,6 +850,13 @@ def set_flight_not_flown(session, args):
     return {"id": flight["id"], "not_flown": flight["not_flown"]}
 
 
+def set_travel_scope(session, args):
+    item = TravelService(session).set_scope(
+        str(args["kind"]), UUID(args["item_id"]), str(args["scope"]), ACTOR
+    )
+    return {"id": item["id"], "kind": item["kind"], "scope": item["scope"]}
+
+
 def archive_task(session, args):
     task = _core(session).archive_task(
         UUID(args["task_id"]), args.get("reason") or "deleted from dashboard"
@@ -956,6 +963,7 @@ OPS = {
     "ignore_person_suggestion": ignore_person_suggestion,
     "archive_task": archive_task,
     "set_flight_not_flown": set_flight_not_flown,
+    "set_travel_scope": set_travel_scope,
     "set_task_people": set_task_people,
     "set_project_people": set_project_people,
     "note_pdf": note_pdf,

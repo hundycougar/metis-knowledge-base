@@ -21,6 +21,7 @@ AREA_ID = "55555555-5555-4555-8555-555555555555"
 PROPOSAL_ID = "66666666-6666-4666-8666-666666666666"
 MEMORY_ID = "77777777-7777-4777-8777-777777777777"
 FLIGHT_ID = "88888888-8888-4888-8888-888888888888"
+STAY_ID = "88888888-8888-4888-8888-888888888889"
 CONCEPT_ID = "99999999-9999-4999-8999-999999999999"
 INBOX_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
@@ -372,6 +373,7 @@ def _payload(path: str, request: Request) -> dict:
             ],
             "stays": [
                 {
+                    "id": STAY_ID,
                     "hotel": "Sample Hotel",
                     "address": "1 Example Street",
                     "check_in": start,

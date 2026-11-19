@@ -332,3 +332,144 @@ def test_calendar_sync_marks_rows_work() -> None:
 def test_trips_rejects_unknown_scope() -> None:
     with pytest.raises(ValidationError):
         TravelService(RecordingSession()).trips(date(2026, 9, 1), date(2026, 9, 30), "BOTH")  # type: ignore[arg-type]
+
+
+class ListingSession(RecordingSession):
+    """Records SQL and returns no rows, so a read can be inspected without a database."""
+
+    def execute(self, statement, params):  # type: ignore[no-untyped-def]
+        self.statements.append((str(statement), params))
+        rows: list[dict[str, object]] = []
+        mappings = type("M", (), {"__iter__": lambda _self: iter(rows)})()
+        return type("R", (), {"mappings": lambda _self: mappings, "rowcount": 0})()
+
+
+def test_trips_filters_by_the_effective_scope() -> None:
+    """Work/Personal uses James's tag when he set one, and the automatic guess otherwise."""
+    session = ListingSession()
+
+    result = TravelService(session).trips(date(2026, 11, 1), date(2026, 11, 30), "WORK")  # type: ignore[arg-type]
+
+    assert result["scope"] == "WORK"
+    assert result["flights"] == [] and result["charges"] == []
+    sql = "\n".join(text for text, _ in session.statements)
+    assert sql.count("COALESCE(scope_override, scope)") >= 3
+    assert "travel_charges_scoped" in sql
+
+
+@pytest.mark.parametrize(
+    ("kind", "table"),
+    [("flight", "flights"), ("stay", "hotel_stays"), ("charge", "travel_charges")],
+)
+def test_set_scope_stores_the_override_and_audits_it(kind: str, table: str) -> None:
+    from uuid import uuid4
+
+    from personal_assistant_api.core import AuditActor
+
+    session = MarkSession(found=True)
+    item_id = uuid4()
+
+    result = TravelService(session).set_scope(  # type: ignore[arg-type]
+        kind, item_id, "WORK", AuditActor("HERMES", "dashboard")
+    )
+
+    assert result == {"id": str(item_id), "kind": kind, "scope": "WORK"}
+    update, audit = session.statements
+    assignment = update[0].split("SET", 1)[1].split("WHERE", 1)[0]
+    assert f"UPDATE {table} SET scope_override" in update[0]
+    assert "scope_override" in assignment and "scope =" not in assignment
+    assert update[1] == {"id": item_id, "scope": "WORK"}
+    assert "travel.scope_set" in audit[0] and audit[1]["actor_id"] == "dashboard"
+    assert f'"kind": "{kind}"' in str(audit[1]["after_state"])
+
+
+def test_set_scope_rejects_an_unknown_kind_or_tag() -> None:
+    from uuid import uuid4
+
+    from personal_assistant_api.core import AuditActor
+
+    service = TravelService(MarkSession(found=True))  # type: ignore[arg-type]
+    actor = AuditActor("HERMES", "dashboard")
+    with pytest.raises(ValidationError):
+        service.set_scope("trip", uuid4(), "WORK", actor)
+    with pytest.raises(ValidationError):
+        service.set_scope("flight", uuid4(), "BOTH", actor)
+
+
+def test_set_scope_unknown_item() -> None:
+    from uuid import uuid4
+
+    from personal_assistant_api.core import AuditActor, NotFoundError
+
+    with pytest.raises(NotFoundError):
+        TravelService(MarkSession(found=False)).set_scope(  # type: ignore[arg-type]
+            "stay", uuid4(), "PERSONAL", AuditActor("HERMES", "dashboard")
+        )
+
+
+def test_resync_does_not_write_the_manual_scope() -> None:
+    session = RecordingSession()
+    service = TravelService(session)  # type: ignore[arg-type]
+    service.sync("work-calendar", date(2026, 8, 1), date(2026, 10, 1), [FLIGHT], [STAY])
+    ride = {
+        "external_key": "aa:UVHDIN:seat",
+        "kind": "airline",
+        "provider": "american",
+        "date": "2026-11-08",
+        "description": "Seat fee",
+        "confirmation_code": "UVHDIN",
+        "total": "42.00",
+        "currency": "USD",
+    }
+    service.record_gmail([], [ride])
+
+    written = "\n".join(sql for sql, _ in session.statements)
+    assert "scope_override" not in written
+    assert "scope = 'WORK'" in written
+
+
+class StubScopeTravel:
+    def __init__(self) -> None:
+        self.asked: tuple[str, str, str] | None = None
+
+    def travel_set_scope(self, kind: str, item_id: str, scope: str) -> dict[str, object]:
+        self.asked = (kind, item_id, scope)
+        return {"id": item_id, "kind": kind, "scope": scope}
+
+
+def test_travel_set_scope_tool_forwards_the_choice() -> None:
+    service = StubScopeTravel()
+    server = build_server(service)  # type: ignore[arg-type]
+    item_id = "11111111-1111-4111-8111-111111111111"
+
+    asyncio.run(
+        server.call_tool(
+            "assistant.travel.set_scope",
+            {"kind": "charge", "item_id": item_id, "scope": "WORK"},
+        )
+    )
+
+    assert service.asked == ("charge", item_id, "WORK")
+
+
+def test_travel_tab_shows_every_item_and_a_tag_control() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    script = (
+        root / "hermes/dashboard-plugin/personal-assistant/dashboard/dist/index.js"
+    ).read_text()
+    marker = "// ---------------------------------------------------------------- Activity"
+    travel = script.split("function Travel()", 1)[1].split(marker, 1)[0]
+    plugin = (
+        root / "hermes/dashboard-plugin/personal-assistant/dashboard/plugin_api.py"
+    ).read_text()
+    reader = plugin.split("def travel(", 1)[1].split("class NotFlown", 1)[0]
+
+    assert 'useState("ALL")' in travel
+    assert 'useState("WORK")' not in travel
+    assert "/scope" in travel
+    assert "coalesce(scope_override, scope)" in reader
+    assert "select id, hotel" in reader
+    assert "select id, kind, provider" in reader
+    assert '@router.put("/travel/{kind}/{item_id}/scope")' in plugin

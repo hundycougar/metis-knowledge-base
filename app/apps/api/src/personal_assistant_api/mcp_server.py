@@ -78,6 +78,7 @@ _TOOL_NAMES = {
     "assistant.daily.get",
     "assistant.daily.append_notes",
     "assistant.calendar.agenda",
+    "assistant.travel.set_scope",
     "assistant.travel.trips",
     "assistant.email.search",
     "assistant.email.get",
@@ -311,6 +312,8 @@ class McpToolService(Protocol):
 
     def travel_trips(self, start: date, end: date, scope: str | None) -> dict[str, object]: ...
 
+    def travel_set_scope(self, kind: str, item_id: str, scope: str) -> dict[str, object]: ...
+
     def travel_city(self, city: str) -> dict[str, object]: ...
 
     def exercise_log(self, text_line: str | None, values: dict[str, object]) -> dict[str, object]: ...
@@ -502,6 +505,12 @@ class ApplicationMcpToolService:
 
     def travel_trips(self, start: date, end: date, scope: str | None) -> dict[str, object]:
         return TravelService(self.core_service.repository.session).trips(start, end, scope)
+
+    def travel_set_scope(self, kind: str, item_id: str, scope: str) -> dict[str, object]:
+        identifier = _parse_identifier(item_id, "item_id")
+        return TravelService(self.core_service.repository.session).set_scope(
+            kind, identifier, scope, self.core_service.actor
+        )
 
     def _exercise(self) -> ExerciseService:
         return ExerciseService(self.core_service.repository.session, self.core_service.actor)
@@ -2026,14 +2035,16 @@ def build_server(
     def travel_trips(start: str, end: str, scope: str | None = None) -> dict[str, object]:
         """James's flights, hotel stays and travel charges between two dates, for expenses.
 
-        start, end: YYYY-MM-DD, inclusive. scope: WORK (expense reports), PERSONAL, or omit for
-        both. flights: one row per segment (airline, date, route, flight number, confirmation
-        code, departs_at/arrives_at, not_flown: James marked a changed booking as not taken;
-        leave those out). stays: hotel, address, check_in/check_out, confirmation code, total
-        (Marriott estimate) for stays overlapping the range. charges: money he paid himself
-        (AA seats/upgrades, Uber rides), scope derived from the trip they fall in. Itineraries
-        come from Outlook bookings on his work calendar (booked, not proof of travel); totals
-        and charges from his personal Gmail. Corporate ticket fares are not included.
+        start, end: YYYY-MM-DD, inclusive. scope: WORK, PERSONAL, or omit for both. The filter
+        and each row's scope are James's tag when he set one (assistant.travel.set_scope),
+        otherwise the automatic guess. id is the row to pass to set_scope. flights: one row per
+        segment (airline, date, route, flight number, confirmation code, departs_at/arrives_at,
+        not_flown: James marked a changed booking as not taken; leave those out). stays: hotel,
+        address, check_in/check_out, confirmation code, total (Marriott estimate) for stays
+        overlapping the range. charges: money he paid himself (AA seats/upgrades, Uber rides).
+        Itineraries come from Outlook bookings on his work calendar (booked, not proof of
+        travel); totals and charges from his personal Gmail. Corporate ticket fares are not
+        included.
         """
         try:
             first, last = date.fromisoformat(start), date.fromisoformat(end)
@@ -2042,6 +2053,16 @@ def build_server(
         if scope is not None and scope not in ("WORK", "PERSONAL"):
             raise ValidationError("scope must be WORK or PERSONAL")
         return call_service(lambda service: service.travel_trips(first, last, scope))
+
+    @tool(name="assistant.travel.set_scope")
+    def travel_set_scope(kind: str, item_id: str, scope: str) -> dict[str, object]:
+        """Set James's work or personal tag on one flight, stay, or charge.
+
+        kind: flight, stay, or charge. item_id: the id from assistant.travel.trips. scope: WORK
+        or PERSONAL. This is his choice. Calendar and Gmail re-syncs leave it in place, and the
+        Travel tab filter uses it ahead of the automatic guess.
+        """
+        return call_service(lambda service: service.travel_set_scope(kind, item_id, scope))
 
     def _parse_day(day: str | None) -> date | None:
         if not day:

@@ -52,6 +52,7 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.agent.delegate",
         "assistant.agent.jobs",
         "assistant.calendar.agenda",
+        "assistant.travel.set_scope",
         "assistant.travel.trips",
         "assistant.daily.get",
         "assistant.daily.append_notes",
