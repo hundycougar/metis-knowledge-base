@@ -13,16 +13,17 @@ sleep "${CATCHUP_GRACE:-90}"   # let cron fire on its own first after a wake
 # name deliver script HH:MM dow(*|0-6)   (order = run order)
 JOBS='
 metis-ai-news-digest local /home/box/metis/bin/ai_news_digest.sh 03:00 *
-metis-ai-curriculum-friday discord /home/box/metis/bin/jobs/metis-ai-curriculum-friday.sh 03:15 5
-metis-stale-project-review discord /home/box/metis/bin/jobs/metis-stale-project-review.sh 04:00 1
-metis-weekly-review discord /home/box/metis/bin/jobs/metis-weekly-review.sh 12:00 0
+metis-stale-project-review local /home/box/metis/bin/jobs/metis-stale-project-review.sh 04:00 1
+metis-weekly-review local /home/box/metis/bin/jobs/metis-weekly-review.sh 12:00 0
+noodle-box-s3-backup local /home/box/metis/bin/noodle_box_s3_backup.sh 22:30 *
 '
 now=$(date +%s); today=$(date +%F); dow=$(date +%w); ran=0; failed_rc=0
 while read -r name deliver script hm d; do
   [ -z "$name" ] && continue
-  [ "$d" != "*" ] && [ "$d" != "$dow" ] && continue
-  due=$(date -d "$today $hm" +%s)
-  [ "$now" -lt "$due" ] && continue
+  # If today's slot is still ahead, check yesterday's (late-evening jobs caught up after midnight).
+  due=$(date -d "$today $hm" +%s); jd=$dow
+  if [ "$now" -lt "$due" ]; then due=$(date -d "$today $hm 1 day ago" +%s); jd=$(date -d @"$due" +%w); fi
+  [ "$d" != "*" ] && [ "$d" != "$jd" ] && continue
   [ $((now-due)) -gt 43200 ] && continue
   jl=/home/box/metis/logs/cron/$name.log
   last=0

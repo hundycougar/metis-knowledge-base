@@ -7,29 +7,29 @@ MAILTO=""
 J=/home/box/metis/bin/run-job.sh
 # --- every few minutes ---
 6,16,26,36,46,56 * * * *  $J metis-stack-watchdog local stack_healthcheck.py
-13,28,43,58 * * * *       $J metis-calendar-sync discord metis_calendar_sync.sh
-0,30 * * * *              $J metis-nudges discord metis_nudges.sh
+13,28,43,58 * * * *       $J metis-calendar-sync local metis_calendar_sync.sh
+0,30 * * * *              $J metis-nudges local metis_nudges.sh
 15,45 * * * *             $J metis-already-solved local metis_already_solved.sh
 # --- hourly (scripts gate on owner-local time internally) ---
 5 * * * *                 $J metis-shutdown local metis_shutdown.sh
 20 * * * *                $J metis-trip-assistant local metis_trip_assistant.sh
 50 * * * *                $J metis-morning local metis_morning.sh
 # --- every 4h ---
-0 3,7,11,15,19,23 * * *   $J metis-travel-sync discord metis_travel_sync.sh
-30 3,7,11,15,19,23 * * *  $J metis-travel-email discord metis_travel_email.sh
+0 3,7,11,15,19,23 * * *   $J metis-travel-sync local metis_travel_sync.sh
+30 3,7,11,15,19,23 * * *  $J metis-travel-email local metis_travel_email.sh
 # --- nightly / daily ---
-0 2 * * *                 $J metis-note-cleanup discord metis_note_cleanup.sh
-30 2 * * *                $J metis-memory-miner discord metis_memory_miner.sh
-0 3 * * *                 $J metis-knowledge-items discord metis_knowledge_items.sh
+0 2 * * *                 $J metis-note-cleanup local metis_note_cleanup.sh
+30 2 * * *                $J metis-memory-miner local metis_memory_miner.sh
+0 3 * * *                 $J metis-knowledge-items local metis_knowledge_items.sh
 10,40 3 * * *             $J metis-daily-rollover local metis_daily_rollover.sh
 # 06:50 digest send reads the AI news saved at 03:00 by noodle's metis-ai-news-digest job.
 50 6 * * *                $J metis-morning-digest local metis_morning_digest.sh
-15 8 * * *                $J metis-inbox-digest discord metis_inbox_digest.sh
+15 8 * * *                $J metis-inbox-digest local metis_inbox_digest.sh
 0 23 * * *                $J personal-assistant-memory-sync local sync-memory-to-harness.sh
 0 22 * * *                $J metis-postgres-s3-backup local run_backup_metis.sh
 # --- weekly (Mondays) ---
-5 8 * * 1                 $J metis-cost-report discord metis_cost_report.py
-10 8 * * 1                $J metis-nudge-report discord metis_nudge_report.sh
+5 8 * * 1                 $J metis-cost-report local metis_cost_report.py
+10 8 * * 1                $J metis-nudge-report local metis_nudge_report.sh
 15 4 * * *                $J metis-entity-refresh local metis_entity_refresh.sh
 # 2026-10-30 tag grooming (safe auto-merges + Review-tab Grooming queue; no LLM). Undo a run: grooming reverse --run-id cron-YYYYMMDD-HHMM
 30 4,21 * * *             $J metis-grooming local metis_grooming.sh

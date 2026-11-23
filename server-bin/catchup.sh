@@ -11,18 +11,18 @@ echo "$(date -Is) catchup start" >>"$LOG"
 sleep "${CATCHUP_GRACE:-90}"   # let cron fire on its own first after a wake
 # name deliver script HH:MM dow(*|0-6)   (order = run order)
 JOBS='
-metis-note-cleanup discord metis_note_cleanup.sh 02:00 *
-metis-memory-miner discord metis_memory_miner.sh 02:30 *
-metis-knowledge-items discord metis_knowledge_items.sh 03:00 *
+metis-note-cleanup local metis_note_cleanup.sh 02:00 *
+metis-memory-miner local metis_memory_miner.sh 02:30 *
+metis-knowledge-items local metis_knowledge_items.sh 03:00 *
 metis-ai-news-digest local /home/box/metis/bin/ai_news_digest.sh 03:00 *
-metis-ai-curriculum-friday discord /home/box/metis/bin/jobs/metis-ai-curriculum-friday.sh 03:15 5
+metis-ai-curriculum-friday local /home/box/metis/bin/jobs/metis-ai-curriculum-friday.sh 03:15 5
 metis-daily-rollover local metis_daily_rollover.sh 03:40 *
-metis-stale-project-review discord /home/box/metis/bin/jobs/metis-stale-project-review.sh 04:00 1
+metis-stale-project-review local /home/box/metis/bin/jobs/metis-stale-project-review.sh 04:00 1
 metis-morning-digest local metis_morning_digest.sh 06:50 *
-metis-cost-report discord metis_cost_report.py 08:05 1
-metis-nudge-report discord metis_nudge_report.sh 08:10 1
-metis-inbox-digest discord metis_inbox_digest.sh 08:15 *
-metis-weekly-review discord /home/box/metis/bin/jobs/metis-weekly-review.sh 12:00 0
+metis-cost-report local metis_cost_report.py 08:05 1
+metis-nudge-report local metis_nudge_report.sh 08:10 1
+metis-inbox-digest local metis_inbox_digest.sh 08:15 *
+metis-weekly-review local /home/box/metis/bin/jobs/metis-weekly-review.sh 12:00 0
 '
 now=$(date +%s); today=$(date +%F); dow=$(date +%w); ran=0; failed_rc=0
 while read -r name deliver script hm d; do

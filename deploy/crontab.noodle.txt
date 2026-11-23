@@ -12,8 +12,10 @@ J=/home/box/metis/bin/run-job.sh
 # AI news for the 06:50 digest (sent by the server); Claude Code, Codex fallback.
 0 3 * * *                 $J metis-ai-news-digest local /home/box/metis/bin/ai_news_digest.sh
 # --- weekly agent jobs (Claude Code first, Codex fallback, Metis MCP over SSH) ---
-0 12 * * 0                $J metis-weekly-review discord /home/box/metis/bin/jobs/metis-weekly-review.sh
-0 4 * * 1                 $J metis-stale-project-review discord /home/box/metis/bin/jobs/metis-stale-project-review.sh
+0 12 * * 0                $J metis-weekly-review local /home/box/metis/bin/jobs/metis-weekly-review.sh
+0 4 * * 1                 $J metis-stale-project-review local /home/box/metis/bin/jobs/metis-stale-project-review.sh
 # AI sprint coach: last run (wrap-up) Fri 2026-11-13; the script skips later Fridays. Remove after that.
-15 3 * * 5                $J metis-ai-curriculum-friday discord /home/box/metis/bin/jobs/metis-ai-curriculum-friday.sh
-*/5 * * * * /home/box/metis/bin/tailscale_keepalive.sh
+# Noodle box state backup to S3 (10:30 PM CT). The Metis postgres backup runs on the
+# metis server at 10:00 PM CT (run_backup_metis.sh); this is staggered to avoid overlap.
+30 22 * * *               $J noodle-box-s3-backup local /home/box/metis/bin/noodle_box_s3_backup.sh
+# */5 * * * * /home/box/metis/bin/tailscale_keepalive.sh  # disabled 2026-11-13: official Grok Bot Tailscale app; do not respawn old tailscaled
