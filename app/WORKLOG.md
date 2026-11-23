@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-23 — Cursor Grok — Runner ntfy via the server
+
+- Why: The box runner posted finished-job ntfy itself and got HTTP 429 from ntfy.sh. The payload was fine.
+- Now: `announce()` sends the same title, message, and tag through `proposal_push._post_ntfy` in the server capture-worker, over `ssh metis-box docker exec`, with `timeout 60`, the same way `noodle/bin/run-job.sh` sends failure alerts. A failed or slow push is logged and the runner continues. This does not use `metis-remote-docker.sh`.
+- Evidence: failing test `b32042c`, then the sender change. Pytest counts are in the PR.
+- Loose ends: do not merge or deploy. Restart only the box runner.
+
 ## 2026-11-23 — Cursor Grok — Remove Discord
 
 - Why: James dropped Discord capture and Discord delivery. Email, ntfy, the Daily tab, the Review tab, and PlatformHealth stay.
