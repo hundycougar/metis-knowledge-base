@@ -1,4 +1,4 @@
-"""Background capture processing: Discord #capture polling, link enrichment, image description,
+"""Background capture processing: email capture, link enrichment, image description,
 and triage proposals.
 
 Each item is processed and committed on its own session, so one failure never loses completed
@@ -21,11 +21,6 @@ from personal_assistant_api.attachment_store import attachment_store_from_enviro
 from personal_assistant_api.capture_service import CaptureRepository, CaptureService
 from personal_assistant_api.core import AuditActor
 from personal_assistant_api.database import session_factory
-from personal_assistant_api.discord_capture import (
-    DiscordCapturePoller,
-    DiscordRestApi,
-    config_from_environment,
-)
 from personal_assistant_api.email_capture import EmailCapturePoller, ImapMailbox
 from personal_assistant_api.email_capture import (
     config_from_environment as email_config_from_environment,
@@ -49,9 +44,7 @@ from personal_assistant_api.llm import (
     vision_model_from_environment,
 )
 from personal_assistant_api.llm_log import database_recorder
-from personal_assistant_api.meeting_prep import MeetingPrepService
 from personal_assistant_api.meetings import MeetingRepository, MeetingService
-from personal_assistant_api.nudges import NudgeService
 from personal_assistant_api.proposal_push import ProposalPushService, action_secret
 from personal_assistant_api.triage_service import TriageRepository, TriageService
 from personal_assistant_api.vision_service import VisionRepository, VisionService
@@ -136,7 +129,7 @@ def main() -> None:
             result = action(
                 CaptureService(
                     CaptureRepository(session),
-                    actor=AuditActor("CAPTURE", "discord"),
+                    actor=AuditActor("CAPTURE", "worker"),
                     attachment_store=store,
                 )
             )
@@ -188,14 +181,6 @@ def main() -> None:
             return self.service.pending_summaries(limit, exclude)
 
     backfills_enabled = os.environ.get("KNOWLEDGE_BACKFILLS", "on").strip().lower() != "off"
-    prep_enabled = os.environ.get("MEETING_PREP", "on").strip().lower() != "off"
-    discord_token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
-
-    def prep_service(session: Session) -> MeetingPrepService:
-        assert chat_model is not None
-        return MeetingPrepService(
-            session, chat_model, NudgeService.from_environment(session, os.environ)
-        )
 
     push_topic = os.environ.get("NTFY_TOPIC", "").strip()
     push_base_url = os.environ.get("PROPOSAL_ACTION_BASE_URL", "").strip()
@@ -222,14 +207,6 @@ def main() -> None:
             "Image description disabled (needs CAPTURE_S3_BUCKET and OPENROUTER_API_KEY)"
         )
 
-    discord = config_from_environment(os.environ)
-    poller = (
-        DiscordCapturePoller(discord, DiscordRestApi(discord.token), run_capture)
-        if discord
-        else None
-    )
-    if poller is None:
-        logger.info("Discord #capture polling is not configured")
     email_poller: EmailCapturePoller | None = None
     gmail = gmail_config_from_environment(os.environ)
     email = email_config_from_environment(os.environ)
@@ -255,13 +232,6 @@ def main() -> None:
     idle_ticks = 0
     skip: set[UUID] = set()
     while True:
-        if poller is not None:
-            try:
-                captured = poller.poll()
-                if captured:
-                    logger.info("Discord capture: %s message(s)", captured)
-            except Exception:
-                logger.exception("Discord poll failed")
         if email_poller is not None and time.monotonic() - last_email_poll >= email_every_seconds:
             last_email_poll = time.monotonic()
             try:
@@ -276,9 +246,7 @@ def main() -> None:
         if vision_service is not None:
             images = run_sweep(sessions, vision_service, VisionService.describe, limit=5, skip=skip)
         empty = {"processed": 0, "failed": 0}
-        audio = email_items = triage = examples = summaries = entities = prep = pushes = empty
-        if chat_model is not None and prep_enabled and discord_token:
-            prep = run_sweep(sessions, prep_service, MeetingPrepService.prepare, limit=3, skip=skip)
+        audio = email_items = triage = examples = summaries = entities = pushes = empty
         if chat_model is not None:
             if store is not None and openai_api_key:
                 audio = run_sweep(
@@ -325,7 +293,6 @@ def main() -> None:
             "examples": examples,
             "summaries": summaries,
             "entities": entities,
-            "prep": prep,
         }
         active = {
             name: sweep for name, sweep in sweeps.items() if sweep["processed"] or sweep["failed"]

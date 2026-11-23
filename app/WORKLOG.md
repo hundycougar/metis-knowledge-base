@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-23 — Cursor Grok — Remove Discord
+
+- Why: James dropped Discord capture and Discord delivery. Email, ntfy, the Daily tab, the Review tab, and PlatformHealth stay.
+- Now: No `#capture` poller, no meeting-prep sweep, no Discord bot, no Discord morning-digest copy. WORK nudges stay content-free on ntfy and their text is not printed. A finished agent job pushes ntfy. `nudges.phone` and the nudge POST route stay. No migration. `DISCORD_*` env and the compose passthrough stay. The throttled morning-digest wrapper is not edited; `MorningDigestService.discord` is ignored.
+- Evidence: failing tests committed first (`92e50c1`), then this change. `uv run python -m pytest` in `app/apps/api`: main was 4 failed, 694 passed, 11 skipped; after this change 4 failed, 691 passed, 11 skipped. The same four failures remain.
+- Loose ends: do not merge until Noodle deploys. Failure alerts inside a dormant `discord` branch of `run-job.sh` still name `discord_post.sh`; Noodle is moving those alerts to ntfy separately. Job prompts that used to say the reply is posted to Discord now say the job log.
+
 ## 2026-11-19 — Cursor Grok — Travel tab shows every item
 
 - Why: James wants every travel item on the Travel tab and will mark work versus personal himself. The tab opened on Work. A charge was guessed WORK only when it matched a work flight or stay by date or confirmation, so a $42 American seat fee the day before the flight was PERSONAL and hidden.

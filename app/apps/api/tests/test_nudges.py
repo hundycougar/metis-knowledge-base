@@ -163,7 +163,10 @@ def test_work_nudges_reach_ntfy_without_content() -> None:
     service.enqueue(
         "meeting_prep", "k", "Client X pricing", "secret terms", scope="WORK", urgent=True
     )
-    assert "Client X" not in posts[0]["title"] and "secret" not in posts[0]["message"]
+    assert posts[0]["title"] == "Metis: work alert"
+    assert posts[0]["message"] == "Open Metis."
+    assert "Client X" not in str(posts[0]) and "secret" not in str(posts[0])
+    assert "Discord" not in str(posts[0])
 
 
 def test_urgent_without_push_config_waits_for_deliver() -> None:
@@ -185,9 +188,9 @@ def test_deliver_respects_budget_and_always_sends_urgent() -> None:
     result = service.deliver()
     # budget 3 - 1 already sent = 2 slots; urgent takes one, one normal goes, two wait
     assert result["sent"] == 2 and result["held"] == 2
-    assert "Urgent" in result["text"] and "Normal 0" in result["text"]
-    assert "Normal 1" not in result["text"]
-    assert "[rate](https://metis.example/capture/nudge/" in result["text"]
+    assert result["text"] == "sent 2"
+    assert "Urgent" not in result["text"] and "Normal" not in result["text"]
+    assert "[rate]" not in result["text"] and "Discord" not in result["text"]
     bundle = [p for p in posts if "item" in str(p["title"])]
     assert bundle and bundle[0]["title"] == "Metis 13:00: 1 item"
 
@@ -285,14 +288,21 @@ def _link(nudge_id: UUID) -> str:
     return urlparse(feedback_url("http://testserver", SECRET, nudge_id, time.time())).query
 
 
-def test_feedback_page_and_post_with_a_valid_link(client) -> None:
+def test_feedback_page_is_gone_and_post_still_records(client) -> None:
     http, stub = client
     nudge_id = uuid4()
     page = http.get(f"/capture/nudge/{nudge_id}?{_link(nudge_id)}")
-    assert page.status_code == 200 and "Close loops" in page.text and "Mute this kind" in page.text
+    assert page.status_code == 404
     posted = http.post(f"/capture/nudge/{nudge_id}/mute?{_link(nudge_id)}")
     assert posted.status_code == 200 and "No more" in posted.text
     assert stub.calls == [(nudge_id, "mute")]
+
+
+def test_nudges_have_no_discord_poster() -> None:
+    import personal_assistant_api.nudges as nudges
+
+    assert not hasattr(nudges, "discord_poster")
+    assert not hasattr(nudges, "DIGESTS_CHANNEL")
 
 
 def test_feedback_rejects_a_link_for_another_nudge(client) -> None:
@@ -315,14 +325,13 @@ def test_off_slot_run_sends_only_urgent() -> None:
     service.enqueue("inbound_plane", "u", "Urgent", urgent=True)
     service.topic = "t"
     result = service.deliver(include_normal=False)
-    assert result["sent"] == 1 and "Urgent" in result["text"] and "Normal" not in result["text"]
+    assert result["sent"] == 1 and result["text"] == "sent 1"
+    assert "Urgent" not in result["text"] and "Normal" not in result["text"]
 
 
-def test_discord_only_urgent_nudge_posts_full_body_and_skips_phone_and_budget() -> None:
+def test_phone_off_urgent_is_not_pushed_or_printed() -> None:
     service, repo, posts, _ = make(budget=1)
-    posted: list[str] = []
-    service.discord = posted.append
-    out = service.enqueue(
+    service.enqueue(
         "meeting_prep",
         "evt-9",
         "Prep: Aaron 1:1 (2:30 PM)",
@@ -331,21 +340,20 @@ def test_discord_only_urgent_nudge_posts_full_body_and_skips_phone_and_budget() 
         urgent=True,
         phone=False,
     )
-    assert out["status"] == "SENT"
-    assert posts == []  # no phone push
-    assert posted[0].startswith("**Prep: Aaron 1:1 (2:30 PM)**\n- **Last time** Jun 26")
-    assert "\n- **Ask** who owns the SOW?" in posted[0]  # line breaks kept
-    assert "[rate](https://metis.example/capture/nudge/" in posted[0]
-    assert repo.sent_since(NOW - timedelta(hours=1)) == 0  # not counted against the budget
+    assert posts == []
+    result = service.deliver(include_normal=False)
+    assert "Aaron" not in result["text"] and "SOW" not in result["text"]
+    assert "Discord" not in result["text"] and "[rate]" not in result["text"]
+    assert repo.sent_since(NOW - timedelta(hours=1)) == 0  # phone=false stays off the budget
 
 
-def test_urgent_phone_nudge_also_reaches_discord() -> None:
+def test_work_urgent_push_stays_content_free_without_discord() -> None:
     service, _, posts, _ = make()
-    posted: list[str] = []
-    service.discord = posted.append
-    service.enqueue("inbound", "k", "Work thing", "details", scope="WORK", urgent=True)
+    service.enqueue("inbound", "k", "Work thing", "secret details", scope="WORK", urgent=True)
     assert posts[0]["title"] == "Metis: work alert"
-    assert "**Work thing**" in posted[0] and "details" in posted[0]
+    assert posts[0]["message"] == "Open Metis."
+    assert "secret" not in str(posts[0]) and "Discord" not in str(posts[0])
+    assert "Work thing" not in str(posts[0])
 
 
 def test_scheduled_urgent_nudge_waits_for_its_moment() -> None:

@@ -377,7 +377,7 @@ Days before 2026-10-07 are a single Markdown document in the old section layout 
 ## Nudges
 
 Every proactive message (migrations 0030-0032, `nudges.py`): `feature`, `dedupe_key`,
-`content_hash`, `title`, `body`, `scope`, `urgent`, `phone` (false = Discord only, not counted
+`content_hash`, `title`, `body`, `scope`, `urgent`, `phone` (false = not pushed, not counted
 against the daily budget), `deliver_after` (scheduled), `status` QUEUED | SENT | SUPPRESSED |
 EXPIRED, and James's `feedback` USEFUL | NOT_USEFUL | MUTED. `nudge_features` holds per-feature
 mutes. The weekly report reads feedback per feature.

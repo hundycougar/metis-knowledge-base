@@ -75,7 +75,10 @@ def test_email_digest_is_sent_only_when_configured() -> None:
     assert send_email_digest("**Metis inbox — 2**", 2, env, Smtp) is True
     message = sent[1]
     assert message["Subject"] == "Metis inbox — 2 to review" and message["To"] == "james@gmail.com"
-    assert "**" not in message.get_content()
+    body = message.get_content()
+    assert "**" not in body
+    assert "Discord" not in body
+    assert "Review tab" in body
 
 
 def test_email_digest_uses_starttls_on_port_587() -> None:

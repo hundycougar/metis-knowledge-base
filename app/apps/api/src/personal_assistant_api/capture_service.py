@@ -1,8 +1,9 @@
 """Channel capture: store raw input with provenance before anything else touches it.
 
-Every capture channel (Android share, email, Discord, ...) lands here. Nothing on this path calls
-a model, so a classifier or network failure can delay filing but never lose input. A channel's
-``external_id`` (share nonce, Message-ID, Discord message ID) makes retries idempotent.
+Every capture channel (Android share, email, the dashboard, MCP, ...) lands here. Nothing on
+this path calls a model, so a classifier or network failure can delay filing but never lose input.
+A channel's ``external_id`` (share nonce, Message-ID, or an older Discord message ID) makes
+retries idempotent. The ``discord`` channel string stays valid for rows already stored.
 """
 
 from __future__ import annotations

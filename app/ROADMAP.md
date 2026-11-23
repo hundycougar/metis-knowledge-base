@@ -16,9 +16,10 @@ Owner goals, budget and preferences: see "Owner Context" in `AGENTS.md`.
    Biographer questions in the dashboard About tab. Questions are data; each answer is an ABOUT
    knowledge document. Approved 2026-11-09.
 2. **Capture channels + propose-then-approve triage** — `docs/plans/2026-09-27-capture-channels.md`.
-   Shipped: C1 endpoint, C2 Android share, C3 link enrichment, C6 triage. C7 Discord digest + ntfy
-   push, C5 Discord `#capture` shipped. C4 email (`hundycougar+metis@gmail.com`) and
-   C7 email digest live. Capture plan complete; next: meeting transcription, security items.
+   Shipped: C1 endpoint, C2 Android share, C3 link enrichment, C6 triage. C7 ntfy
+   push and email digest. C4 email (`hundycougar+metis@gmail.com`) is live. Discord
+   `#capture` and Discord delivery were removed 2026-11-23. Capture plan complete;
+   next: meeting transcription, security items.
 
 ## Recently shipped
 - Travel (2026-10-05): flights + hotel stays from Outlook bookings on the work calendar, Travel

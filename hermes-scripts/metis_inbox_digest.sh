@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Daily Metis inbox digest (script-only cron: no model). Empty output = silent tick.
-# Pushes a content-free count to ntfy, emails the digest when configured; stdout goes to Discord.
+# Pushes a content-free count to ntfy, emails the digest when configured; stdout stays in the job log.
 set -euo pipefail
 container=personal-assistant-design-api-1
 run() { docker exec "$container" uv run --no-sync python -W ignore -m personal_assistant_api.inbox_digest "$@" </dev/null; }

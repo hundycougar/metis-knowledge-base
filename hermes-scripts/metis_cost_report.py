@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Weekly AI cost report for Discord #digests (Hermes script-only cron: no model involved).
+"""Weekly AI cost report (Hermes script-only cron: no model involved). The job log keeps it.
 
 Combines three sources, none of which double-counts another:
 - Hermes sessions (``~/.hermes/state.db``, read-only): chat, TUI and cron agent spend per model;

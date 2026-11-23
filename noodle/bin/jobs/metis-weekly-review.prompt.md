@@ -13,4 +13,4 @@ Then, in this order, write the digest:
 
 Do not run the monthly pass, a quarterly scoring pass, or Beautiful Life. Those are later slices. Life Engine scores stay on the Planning tab.
 
-The reply is the existing Discord #digests post for this job. Do not open another channel or digest. If the Metis MCP tools are unavailable, say that and stop.
+The reply is this job's log. Do not open another channel or digest. If the Metis MCP tools are unavailable, say that and stop.

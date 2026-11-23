@@ -62,7 +62,7 @@ def build_notification(
         return {
             "topic": topic,
             "title": "Metis: work capture to review",
-            "message": "Review it in Discord #digests or ask Metis.",
+            "message": "Review it in the Review tab or ask Metis.",
             "tags": ["inbox_tray"],
         }
     proposed = cast(dict[str, object], proposal["proposed"])

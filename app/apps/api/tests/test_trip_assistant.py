@@ -202,9 +202,11 @@ def test_weather_lines_keep_daytime_trip_days_and_survive_errors() -> None:
 class RecordingNudges:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, str, str]] = []
+        self.bodies: list[str] = []
 
     def enqueue(self, feature, key, title, body="", link=None, scope="PERSONAL", urgent=False):
         self.sent.append((feature, key, title, scope))
+        self.bodies.append(body)
         return {"status": "QUEUED"}
 
 
@@ -267,6 +269,9 @@ def test_debrief_prompt_waits_for_the_evening_of_the_last_day() -> None:
     evening = ScheduledAssistant([trip], datetime(2026, 10, 16, 17, tzinfo=CHICAGO))
     assert evening.run() == ["debrief washington-dc:2026-10-14"]
     assert evening.nudges.sent[0][2] == "Back from Washington DC: 2-minute debrief"  # type: ignore[union-attr]
+    body = evening.nudges.bodies[0]  # type: ignore[union-attr]
+    assert "Discord" not in body
+    assert "ask Metis" in body or "Review tab" in body
 
 
 def test_brief_markdown_lists_travel_and_first_visit_note() -> None:

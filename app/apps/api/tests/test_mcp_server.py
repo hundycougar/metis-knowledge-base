@@ -1187,6 +1187,16 @@ def test_digest_save_tool_forwards_markdown_and_day() -> None:
     assert "assistant.digest.save" not in READ_ONLY_TOOL_NAMES
 
 
+def test_digest_and_delegate_descriptions_do_not_mention_discord() -> None:
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[1] / "src/personal_assistant_api/mcp_server.py"
+    ).read_text()
+    assert "assistant.digest.save" in source and "assistant.agent.delegate" in source
+    assert "Discord" not in source
+
+
 def test_knowledge_context_tool_is_read_only_and_forwards_the_budget() -> None:
     from personal_assistant_api.mcp_server import READ_ONLY_TOOL_NAMES, build_server
 
