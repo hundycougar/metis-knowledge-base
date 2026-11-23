@@ -4,11 +4,12 @@
 Runs on the VPS host (systemd user service). Loop: claim a job from the Metis API (loopback,
 runner token) → run `claude -p` with a per-kind tool allowlist and a READ-ONLY Metis MCP server
 → create a Gmail draft for draft jobs (never sends) → report the result (filed in Metis) →
-announce it with an ntfy push. One job at a time; stdlib only.
+announce it with an ntfy push sent by the server's capture-worker. One job at a time; stdlib only.
 
-Secrets are read from files and never logged: AGENT_RUNNER_TOKEN and NTFY_TOPIC from
+Secrets are read from files and never logged: AGENT_RUNNER_TOKEN from
 ~/personal-assistant-design/.env.production, the Claude token from
 ~/metis-secrets/claude-oauth-token, the Gmail token from ~/metis-secrets/gmail-capture-token.json.
+The phone push uses the capture-worker's NTFY_TOPIC. The box does not call ntfy.sh.
 """
 
 from __future__ import annotations
@@ -210,19 +211,27 @@ def job_finished_notification(
     }
 
 
-def post_ntfy(payload: dict[str, object]) -> None:
-    """JSON post to ntfy.sh, matching proposal_push._post_ntfy.
-
-    The runner stays on the host stdlib. That helper imports SQLAlchemy.
-    """
-    request = urllib.request.Request(
-        "https://ntfy.sh/",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=15) as response:
-        response.read()
+# Same sender as noodle/bin/run-job.sh failure alerts: ssh to the server, then
+# docker exec the capture-worker, which calls proposal_push._post_ntfy.
+NTFY_SEND = [
+    "timeout", "60",
+    "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "metis-box",
+    "docker", "exec", "-i", "personal-assistant-design-capture-worker-1",
+    "uv", "run", "--no-sync", "python", "-W", "ignore", "-",
+]
+NTFY_PY = """import os, sys
+from personal_assistant_api.proposal_push import _post_ntfy
+topic = os.environ.get("NTFY_TOPIC", "").strip()
+if not topic:
+    sys.exit("ntfy not configured")
+_post_ntfy({
+    "topic": topic,
+    "title": sys.argv[1],
+    "message": sys.argv[2],
+    "tags": [sys.argv[3]],
+})
+print("ntfy sent")
+"""
 
 
 def title_of(markdown: str, fallback: str) -> str:
@@ -234,8 +243,6 @@ class Runner:
     def __init__(self) -> None:
         env = load_env(ENV_FILE)
         self.api_headers = {"Authorization": f"Bearer {env['AGENT_RUNNER_TOKEN']}"}
-        self.ntfy_topic = env.get("NTFY_TOPIC", "").strip()
-        self.post_ntfy = post_ntfy
         self.claude_token = (SECRETS / "claude-oauth-token").read_text().strip()
         gmail_token = SECRETS / "gmail-capture-token.json"
         self.gmail = Gmail(gmail_token) if gmail_token.is_file() else None
@@ -346,13 +353,22 @@ class Runner:
         self.announce(title, str(scope) if isinstance(scope, str) and scope else None)
 
     def announce(self, title: str, scope: str | None = None, *, saved: bool = True) -> None:
-        if not self.ntfy_topic:
-            return
-        payload = job_finished_notification(title, scope, saved=saved)
-        payload["topic"] = self.ntfy_topic
+        note = job_finished_notification(title, scope, saved=saved)
+        tags = note.get("tags") or ["white_check_mark"]
+        command = [*NTFY_SEND, str(note["title"]), str(note["message"]), str(tags[0])]
         try:
-            self.post_ntfy(payload)
+            completed = subprocess.run(
+                command,
+                input=NTFY_PY,
+                text=True,
+                capture_output=True,
+                timeout=75,
+                check=False,
+            )
         except Exception:
+            log.warning("job announcement failed")
+            return
+        if completed.returncode != 0:
             log.warning("job announcement failed")
 
     def loop(self) -> None:
