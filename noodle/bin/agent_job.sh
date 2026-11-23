@@ -8,8 +8,6 @@
 #   --dry-run = read-only MCP server + only the conf's DRY_TOOLS; prompt says "change nothing";
 #               output goes to logs/agent-jobs/<job>.dryrun.md and stdout (call it directly, not
 #               via run-job.sh, so nothing is delivered).
-# Cron: $J <job> discord /home/box/metis/bin/agent_job.sh  -> run-job.sh posts stdout (the agent's
-# final response) to Discord #digests via the capture-worker's discord_poster, like Hermes did.
 # Exit non-zero if neither engine produced a response that used the Metis tools.
 set -uo pipefail
 export HOME=/home/box PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin

@@ -70,7 +70,8 @@ def _digest_message(digest: str, count: int, sender: str, recipient: str) -> Ema
     message["To"] = recipient
     message["Subject"] = f"Metis inbox — {count} to review"
     message.set_content(
-        digest.replace("**", "") + "\n\nReply in Discord #digests to approve or reject.\n"
+        digest.replace("**", "")
+        + "\n\nReply in the Review tab or ask Metis to approve or reject.\n"
     )
     return message
 

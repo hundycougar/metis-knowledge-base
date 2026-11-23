@@ -17,9 +17,8 @@ sudo iptables-legacy -C DOCKER-USER -o br-+ -m conntrack --ctstate RELATED,ESTAB
 # 5. Hermes dashboard (100.125.165.89:9119) and mobile portal (127.0.0.1:9120)
 /home/box/metis/bin/start-dashboard.sh
 /home/box/metis/bin/start-portal.sh
-# 5b. Metis agent runner (delegated Claude jobs) and Discord bot (replaces the Hermes gateway)
+# 5b. Metis agent runner (delegated Claude jobs)
 /home/box/metis/bin/start-agent-runner.sh
-/home/box/metis/bin/start-discord-bot.sh
 # 6. cron (CRON_TZ=America/Chicago crontab for user box)
 pgrep -x crond >/dev/null || sudo /usr/sbin/crond -s
 sleep 5

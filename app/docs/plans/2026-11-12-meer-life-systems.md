@@ -59,7 +59,7 @@ Do not write that Metis note until James asks. This turn does not touch the Meti
 - Auto-filing, auto-vetting, auto-scoring Life Engines, or silently remapping ambiguous Areas, without James's approval.
 - Emptying James's primary Gmail inbox for him, or writing to Exchange/Google until the calendar-write slice is approved.
 - Replacing daily morning / one-thing / shutdown; those remain the execution layer of the week's Big 3.
-- A fourth digest channel. Delivery stays Discord `#digests` (and the existing morning-digest email if useful).
+- A fourth digest channel. Morning-digest delivery is email. Discord was removed 2026-11-23.
 - A new mood-tracker feature to drive Beautiful Life resurfacing.
 - Implementing or deploying anything from this document without a signed-off slice and tests.
 
@@ -80,7 +80,7 @@ Live Alembic head: `0037_about_questions`. Counts below are from service-layer r
 
 ### Capture and inbox
 
-Store-first inbox is in production: `inbox_items` + `source_items`, `CaptureService` (`app/apps/api/src/personal_assistant_api/capture_service.py`). Channels: `POST /capture/v1/items` (Android share on Tailscale :8443), Gmail, Discord `#capture`, UI `POST /capture`, MCP `assistant.capture`. Triage: `inbox_proposals` (TASK / NOTE / REFERENCE / DISCARD), MCP `assistant.inbox.proposals` / `.approve` / `.reject`. `assistant.inbox.convert` files a **task only**. Daily inbox digest at 08:15 CT. Plan: `docs/plans/2026-09-27-capture-channels.md` (C1–C7 shipped). Live: 0 open inbox items, 0 pending proposals. Book/podcast are not first-class source types. Meeting transcription and OCR remain out of scope from that plan.
+Store-first inbox is in production: `inbox_items` + `source_items`, `CaptureService` (`app/apps/api/src/personal_assistant_api/capture_service.py`). Channels: `POST /capture/v1/items` (Android share on Tailscale :8443), Gmail, UI `POST /capture`, MCP `assistant.capture`. Discord `#capture` was removed 2026-11-23. Triage: `inbox_proposals` (TASK / NOTE / REFERENCE / DISCARD), MCP `assistant.inbox.proposals` / `.approve` / `.reject`. `assistant.inbox.convert` files a **task only**. Daily inbox digest at 08:15 CT. Plan: `docs/plans/2026-09-27-capture-channels.md` (C1–C7 shipped; C5 later removed). Live: 0 open inbox items, 0 pending proposals. Book/podcast are not first-class source types. Meeting transcription and OCR remain out of scope from that plan.
 
 ### Knowledge and tags
 
@@ -100,7 +100,7 @@ No `goals`, `habits`, or `milestones` tables (Goals are design-only in `docs/03-
 
 `calendar_events` is derived, inbound-only (`0020_calendar_events.py`, `CalendarService.sync` / `.agenda` / `.mark_prep`). Host cron pushes Google (7 days ahead) and work Exchange (3 days ahead, work Mac EventKit via `hermes-scripts/mac_calendar.py`) to `POST /agent/v1/calendar/sync`. MCP: `assistant.calendar.agenda` (read, 1–14 days). **Metis cannot create calendar events today.** Slice H will write Google first; Exchange stays read-only until the Mac helper can create events.
 
-Sunday weekly review is 12:00 PM CT (`noodle/bin/jobs/metis-weekly-review.*`). Allowlist: `context.today`, `task.search` / `.list` / `.history`, `project.status`, `queue.list`, `priority.recommend`. It does not use calendar, knowledge, or inbox tools. Posts to Discord `#digests`. `docs/16-scheduled-reviews.md` still describes the old Hermes 17:00 job. Monday 04:00 CT stale-project review is a narrow health check. `decision_reviews` + Monday/Thursday nudges: 10 asks sent, 0 answers. Activity metrics are live (`0036_activity`; 5 workouts, 9 `daily_metrics` rows, 1 Samsung import) but not attached to projects. There is **no mood field** today.
+Sunday weekly review is 12:00 PM CT (`noodle/bin/jobs/metis-weekly-review.*`). Allowlist: `context.today`, `task.search` / `.list` / `.history`, `project.status`, `queue.list`, `priority.recommend`. It does not use calendar, knowledge, or inbox tools. The reply stays in the job log. Monday 04:00 CT stale-project review is a narrow health check. `decision_reviews` + Monday/Thursday nudges: 10 asks sent, 0 answers. Activity metrics are live (`0036_activity`; 5 workouts, 9 `daily_metrics` rows, 1 Samsung import) but not attached to projects. There is **no mood field** today.
 
 ### UI surfaces already in play
 
@@ -125,7 +125,7 @@ flowchart TD
 | Cadence | When | What | Surface / delivery |
 |---|---|---|---|
 | Daily execution | Existing morning 06:00 hour, digest 06:50, shutdown 18:00 hour | One-thing, digest, Tomorrow Setup (3:3:3), Beautiful Life capture plus Daily View and Sunday review (low-moment nudge deferred) | Existing nudges + Daily View |
-| Weekly | Sunday 12:00 PM CT, existing `metis-weekly-review` | System Sunday ritual (below) | Review tab + Discord `#digests` |
+| Weekly | Sunday 12:00 PM CT, existing `metis-weekly-review` | System Sunday ritual (below) | Review tab + the job log |
 | Monthly | First Sunday, same job with a monthly section | Thought Bank curation, DRIVE Validate / Evolve, leftover decision audits | Same tab and digest family |
 | Quarterly | First Sunday of the quarter, same job | Life Engine scores, ripple/surplus, one seasonal focus | Planning tab + that Sunday's review |
 | Monday stale-project | 04:00 CT, unchanged | No READY/ACTIVE next task | Existing digest |

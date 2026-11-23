@@ -29,10 +29,10 @@ Capture is James's #1 job for Metis and it is failing quietly:
 |---|---|
 | Android | HTTP Shortcuts app as a share-sheet target, posting over Tailscale to the harness |
 | Email | New dedicated Gmail read by the harness over IMAP; optional `inbox@<domain>` registrar forward |
-| Discord | `#capture` channel = verbatim save + ✅ reaction, no chat reply; `#metis` channel for proposals/approvals |
+| Discord | Removed 2026-11-23. `#capture` is no longer polled. Email, HTTP, the dashboard, and MCP capture stay. |
 | Links | Fetch page, store full text as a knowledge document with provenance, 2-line summary, proposed tags/project |
 | Triage | Propose, James approves |
-| Delivery | Discord, phone push (ntfy, native Hermes channel), email |
+| Delivery | Phone push (ntfy), email, and the Review tab. Discord delivery was removed 2026-11-23. |
 | Knowledge home | Metis (PostgreSQL) only; `~/knowledge` Markdown to be folded in later |
 | Later phase | Meeting transcription (Groq Whisper ≈ $0.04/audio-hour), screenshot OCR via vision |
 
@@ -41,7 +41,7 @@ Capture is James's #1 job for Metis and it is failing quietly:
 ### C1 — Token-authenticated capture endpoint ✅ shipped
 - `POST /capture/v1/items` (see `infra/docker/README.md`) accepting `{text?, url?, title?, channel, external_id?}` (+ multipart
   attachments in C2). Writes `inbox_items` + a `source_items` provenance row. `external_id` makes
-  replays idempotent (email Message-ID, Discord message ID, share nonce).
+  replays idempotent (email Message-ID, share nonce, or an older Discord message ID).
 - Auth: a dedicated capture bearer token (env secret, compared in constant time), scoped to this
   one route. Not the owner session; cannot read anything.
 - Exposure: tailnet only — `tailscale serve` to the API on loopback. Never public.
@@ -65,10 +65,8 @@ Capture is James's #1 job for Metis and it is failing quietly:
   inbox item with Message-ID idempotency; body + attachments preserved. Sender allowlist.
 - **Accept:** forwarding an email creates exactly one inbox item even across poller restarts.
 
-### C5 — Discord `#capture` ✅ shipped (REST poller, not a Hermes prompt: no model, idempotent)
-- Hermes channel behaviour for `#capture`: call `assistant.capture` verbatim, react ✅, no reply.
-  Verify the Hermes per-channel prompt/free-response mechanism before building anything custom.
-- **Accept:** a message posted in `#capture` appears in the inbox and gets ✅ within ~5 s.
+### C5 — Discord `#capture` — removed 2026-11-23
+- The REST poller and its test are gone. Old rows may still have channel `discord` and Discord ids in provenance. See `docs/plans/2026-11-23-remove-discord.md`.
 
 ### C6 — Triage proposals (propose → approve) ✅ shipped (MCP surface; dashboard UI later)
 - New `inbox_proposals` table (inbox item, proposed action task/note/project-link, proposed fields,
@@ -79,8 +77,8 @@ Capture is James's #1 job for Metis and it is failing quietly:
 - **Accept:** a new capture gets a proposal within minutes; approving creates the task/note with an
   audit trail; nothing converts without approval.
 
-### C7 — Nudges and delivery ✅ shipped (Discord, ntfy push, email)
-- ntfy (Hermes native channel) + email + Discord for: daily inbox digest, items unprocessed > 48 h.
+### C7 — Nudges and delivery ✅ shipped (ntfy push, email). Discord copy removed 2026-11-23.
+- ntfy + email for the daily inbox digest. WORK nudges stay content-free on the phone. Meeting prep was dropped.
 - Fix existing review crons delivering to `local`.
 - **Accept:** James receives the digest on the phone and by email; no item stays unseen > 48 h.
 

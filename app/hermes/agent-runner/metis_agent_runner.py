@@ -4,9 +4,9 @@
 Runs on the VPS host (systemd user service). Loop: claim a job from the Metis API (loopback,
 runner token) → run `claude -p` with a per-kind tool allowlist and a READ-ONLY Metis MCP server
 → create a Gmail draft for draft jobs (never sends) → report the result (filed in Metis) →
-announce it in Discord. One job at a time; stdlib only.
+announce it with an ntfy push. One job at a time; stdlib only.
 
-Secrets are read from files and never logged: AGENT_RUNNER_TOKEN and DISCORD_BOT_TOKEN from
+Secrets are read from files and never logged: AGENT_RUNNER_TOKEN and NTFY_TOPIC from
 ~/personal-assistant-design/.env.production, the Claude token from
 ~/metis-secrets/claude-oauth-token, the Gmail token from ~/metis-secrets/gmail-capture-token.json.
 """
@@ -16,7 +16,6 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import os
 import re
 import subprocess
 import sys
@@ -35,7 +34,6 @@ SECRETS = HOME / "metis-secrets"
 WORKDIR = HOME / "metis-agent" / "work"
 API = "http://127.0.0.1:18000/agent/v1"
 CLAUDE = str(HOME / ".local" / "bin" / "claude")
-DISCORD_CHANNEL = os.environ.get("METIS_AGENT_DISCORD_CHANNEL", "1543332883970785351")  # #digests
 POLL_SECONDS = 20
 JOB_TIMEOUT_SECONDS = 1200
 
@@ -193,6 +191,40 @@ def own_words(text: str) -> str:
     return "\n".join(kept).strip()
 
 
+def job_finished_notification(
+    title: str, scope: str | None, *, saved: bool = True
+) -> dict[str, object]:
+    """ntfy payload for a finished job. WORK titles stay off the public relay."""
+    message = "Saved in Metis." if saved else "It did not finish."
+    if (scope or "").upper() == "WORK":
+        return {
+            "title": "Metis job finished",
+            "message": message,
+            "tags": ["white_check_mark"],
+        }
+    clean = " ".join(title.split())
+    return {
+        "title": f"Metis job finished: {clean}"[:200],
+        "message": message,
+        "tags": ["white_check_mark"],
+    }
+
+
+def post_ntfy(payload: dict[str, object]) -> None:
+    """JSON post to ntfy.sh, matching proposal_push._post_ntfy.
+
+    The runner stays on the host stdlib. That helper imports SQLAlchemy.
+    """
+    request = urllib.request.Request(
+        "https://ntfy.sh/",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        response.read()
+
+
 def title_of(markdown: str, fallback: str) -> str:
     match = re.search(r"^#\s+(.+)$", markdown, re.MULTILINE)
     return (match.group(1).strip() if match else fallback)[:300]
@@ -202,7 +234,8 @@ class Runner:
     def __init__(self) -> None:
         env = load_env(ENV_FILE)
         self.api_headers = {"Authorization": f"Bearer {env['AGENT_RUNNER_TOKEN']}"}
-        self.discord_token = env.get("DISCORD_BOT_TOKEN", "")
+        self.ntfy_topic = env.get("NTFY_TOPIC", "").strip()
+        self.post_ntfy = post_ntfy
         self.claude_token = (SECRETS / "claude-oauth-token").read_text().strip()
         gmail_token = SECRETS / "gmail-capture-token.json"
         self.gmail = Gmail(gmail_token) if gmail_token.is_file() else None
@@ -309,20 +342,18 @@ class Runner:
             {"title": title, "markdown": output, "gmail_draft_id": draft_id, "usage": usage},
             self.api_headers,
         )
-        where = " — saved as a Gmail draft (not sent)" if draft_id else ""
-        self.announce(f"✅ **{kind.title()} ready:** {title}{where}\nSaved to Metis. Ask Hermes for it, or search your notes.")
+        scope = context.get("scope") if isinstance(context, dict) else None
+        self.announce(title, str(scope) if isinstance(scope, str) and scope else None)
 
-    def announce(self, text: str) -> None:
-        if not self.discord_token:
+    def announce(self, title: str, scope: str | None = None, *, saved: bool = True) -> None:
+        if not self.ntfy_topic:
             return
+        payload = job_finished_notification(title, scope, saved=saved)
+        payload["topic"] = self.ntfy_topic
         try:
-            http_json(
-                f"https://discord.com/api/v10/channels/{DISCORD_CHANNEL}/messages", "POST",
-                {"content": text[:1900]},
-                {"Authorization": f"Bot {self.discord_token}", "User-Agent": "DiscordBot (metis, 1.0)"},
-            )
+            self.post_ntfy(payload)
         except Exception:
-            log.warning("Discord announcement failed")
+            log.warning("job announcement failed")
 
     def loop(self) -> None:
         log.info("Metis agent runner started")
@@ -346,7 +377,11 @@ class Runner:
                 try:
                     _, outcome = http_json(f"{API}/jobs/{job['id']}/fail", "POST", {"error": message}, self.api_headers)
                     if outcome and outcome.get("status") == "FAILED":
-                        self.announce(f"⚠️ **{job['kind'].title()} job failed:** {message[:300]}")
+                        context = job.get("context") if isinstance(job.get("context"), dict) else {}
+                        raw_scope = context.get("scope")
+                        scope = str(raw_scope) if isinstance(raw_scope, str) and raw_scope else None
+                        kind = str(job.get("kind") or "job").title()
+                        self.announce(f"{kind} job failed", scope, saved=False)
                 except Exception:
                     log.warning("could not report failure for job %s", job["id"])
 

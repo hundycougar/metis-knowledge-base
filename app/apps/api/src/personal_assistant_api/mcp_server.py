@@ -2088,7 +2088,7 @@ def build_server(
     def digest_save(markdown: str, day: str | None = None) -> dict[str, object]:
         """Save the morning AI-news digest (Markdown) for a day (default today) in Metis.
         Saving again overwrites that day's digest. Metis adds the task/calendar briefing and
-        sends both to Discord and email itself; do not send or post the digest yourself."""
+        emails the digest itself; do not send or post the digest yourself."""
         _validate_text(markdown, "markdown", maximum_length=40_000)
         return call_service(lambda service: service.digest_save(_parse_day(day), markdown))
 
@@ -2314,7 +2314,7 @@ def build_server(
           gmail_query (e.g. "from:dale newer_than:7d") to reply to an email, or `to` for a new one.
         - deep: long analysis or writing from Metis notes.
         - voice: rebuild James's writing-voice guide from his sent mail.
-        Returns a job id. The result is filed in Metis and announced in Discord #digests.
+        Returns a job id. The result is filed in Metis and announced with a phone push.
         Use for work that needs more than a quick answer; tell James it was queued.
         """
         _validate_text(task, "task", maximum_length=8000)

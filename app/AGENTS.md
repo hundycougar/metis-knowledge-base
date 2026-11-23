@@ -191,7 +191,7 @@ must be able to pick up where the other left off.
 
 - Budget for AI inference: **$30–60/month total.** Prefer cheap models; heavy coding belongs in
   Claude Code, not on paid Hermes tokens. See ROADMAP "Cost guardrails".
-- Surfaces: Discord, Android (Fold) over Tailscale, Hermes web dashboard. Nothing public.
+- Surfaces: Android (Fold) over Tailscale, Hermes web dashboard, email, and ntfy. Nothing public.
 - #1 job: friction-free capture that never loses anything; triage is **propose, then James approves**.
 - Metis (PostgreSQL) is the single knowledge base.
 - **Build inside Metis.** Every feature lives in the Metis ecosystem: data in Metis through the

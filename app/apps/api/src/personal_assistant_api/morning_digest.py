@@ -9,10 +9,10 @@ HTML/Markdown files to ``~/digests`` and ran a host dispatcher. Now:
 - **Briefing**: composed here from canonical data at delivery time (overdue and due-today tasks
   from the day's priorities snapshot, today's meetings, top recommendations from the priority
   engine). No model call.
-- **Delivery** (cron ``metis-morning-digest``): briefing + news to Discord #digests (bot) and by
-  email through the Hermes Google account (same sender and recipients as before). Once per day,
-  recorded on the day's DAILY document (``metadata.digest_sent_at``). If the news is missing the
-  briefing still goes, with a note.
+- **Delivery** (cron ``metis-morning-digest``): briefing + news by email through the Hermes
+  Google account. Once per day, recorded on the day's DAILY document
+  (``metadata.digest_sent_at``). If the news is missing the briefing still goes, with a note.
+  ``discord`` is accepted and ignored so the live throttled wrapper can keep assigning it.
 """
 
 from __future__ import annotations
@@ -36,25 +36,11 @@ from personal_assistant_api.calendar_service import is_noise, owner_zone
 from personal_assistant_api.daily_view_service import DailyViewService
 
 DEFAULT_RECIPIENTS = "hundycougar@gmail.com,jdolence@deloitte.com"
-DISCORD_CHUNK = 1900
 _markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
 
 
 def digest_title(day: date) -> str:
     return f"AI Morning Digest — {day.isoformat()}"
-
-
-def chunks(markdown: str, size: int = DISCORD_CHUNK) -> list[str]:
-    """Split on line boundaries into Discord-sized messages."""
-    out, current = [], ""
-    for line in markdown.splitlines(keepends=True):
-        if current and len(current) + len(line) > size:
-            out.append(current)
-            current = ""
-        current += line[:size]
-    if current.strip():
-        out.append(current)
-    return out
 
 
 def email_html(markdown: str, day: date) -> str:
@@ -185,11 +171,7 @@ class MorningDigestService:
         if meta.get("digest_sent_at") and not force:
             return {"date": day.isoformat(), "sent": False, "reason": "already sent"}
         markdown = self.compose(day)
-        sent = {"discord": 0, "email": 0}
-        if self.discord is not None:
-            for part in chunks(markdown):
-                self.discord(part)
-                sent["discord"] += 1
+        sent = {"email": 0}
         if self.send_email is not None:
             html = email_html(markdown, day)
             subject = f"Morning digest — {day:%a %b} {day.day}"
@@ -221,7 +203,6 @@ def gmail_sender(token_file: str) -> Callable[[str, str, str], None]:
 def from_session(session: Session, environ: Mapping[str, str]) -> MorningDigestService:
     from personal_assistant_api.core import AuditActor, CoreRepository, CoreService
     from personal_assistant_api.knowledge_service import KnowledgeRepository, KnowledgeService
-    from personal_assistant_api.nudges import discord_poster
     from personal_assistant_api.planning_service import PlanningRepository, PlanningService
     from personal_assistant_api.priority import PlanningContext
 
@@ -246,7 +227,7 @@ def from_session(session: Session, environ: Mapping[str, str]) -> MorningDigestS
         session,
         view,
         recommend=recommend,
-        discord=discord_poster(environ),
+        discord=None,
         send_email=gmail_sender(token) if token and os.path.isfile(token) else None,
         recipients=recipients,
     )

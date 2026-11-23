@@ -405,10 +405,10 @@ Plan: `docs/plans/2026-09-27-capture-channels.md`.
 - [x] C3 Link enrichment (`capture-worker`, WEBPAGE docs with summary and provenance).
 - [x] C4 Email capture — `hundycougar+metis@gmail.com` via Gmail API label/plus-address poller.
 - [x] Link dedupe by normalized URL.
-- [x] C5 Discord `#capture` (REST poller in capture-worker, owner-only, ✅ on commit).
+- [x] C5 Discord `#capture` — shipped, then removed 2026-11-23 (see `docs/plans/2026-11-23-remove-discord.md`).
 - [x] C6 Propose-then-approve triage (`inbox_proposals`, MCP approve/reject).
 - [x] Image description/OCR before triage (`vision_service.py`, SUPERSEDED re-proposals).
-- [x] C7 Nudges and delivery — Discord digest, ntfy push, and email digest (`metis-inbox-digest`).
+- [x] C7 Nudges and delivery — ntfy push and email digest (`metis-inbox-digest`). Discord copy removed 2026-11-23.
 - [x] Approve/reject from phone push (signed tailnet links; `test_proposal_push.py`).
 
 ### C1 Evidence
@@ -458,7 +458,7 @@ Status re-checked 2026-10-06 against the running host (the dated sections above 
 - [x] Restore documented and drilled (2026-08-28, see Capacity Migration and Restore Drill Evidence).
 - [x] Accessible on desktop: Hermes dashboard on the tailnet (login required).
 - [x] Accessible on Android Fold: mobile portal at
-  `https://personal-assistant-vps.tail8bf3d1.ts.net:9121` (tailnet); Discord.
+  `https://personal-assistant-vps.tail8bf3d1.ts.net:9121` (tailnet); ntfy and email.
 - [ ] CDK foundation: drifted (instance created outside CloudFormation); not used.
 - [ ] Deployment documented: `docs/11-aws-deployment.md` still describes the retired public setup.
 

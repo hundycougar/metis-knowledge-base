@@ -1,1 +1,0 @@
-{"mcpServers": {"metis": {"command": "/home/box/metis/prod.sh", "args": ["--profile", "mcp", "run", "--rm", "--no-deps", "-T", "-e", "HERMES_MCP_ACTOR_ID=metis-discord-bot", "-e", "METIS_MCP_READONLY=1", "mcp"]}}}

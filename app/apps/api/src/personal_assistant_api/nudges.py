@@ -10,13 +10,12 @@ Rules (Metis note "Metis assistant feature plan", Wave 0):
 - A daily budget (``NUDGE_DAILY_BUDGET``, default 8, owner's local day) caps delivered nudges,
   urgent included. Urgent nudges still go out when it is spent (a late inbound plane outranks the
   cap) and count against it; normal ones wait for a later slot and expire after a day.
-- Every delivered nudge links to a signed feedback page: useful / not useful / mute the feature.
-  The link carries an HMAC over (nudge, expiry), so it can only rate that one nudge.
-- WORK-scoped nudges reach ntfy (a public relay) without content; Discord gets the full text.
+- A delivered phone nudge can be rated from the ntfy buttons. The link carries an HMAC over
+  (nudge, expiry), so it can only rate that one nudge.
+- WORK-scoped nudges reach ntfy (a public relay) without content. The full text is not sent.
 - ``deliver_after`` holds a nudge until a moment; the next delivery run after it sends it.
-- Urgent nudges also post to Discord at once (bot token + ``NUDGE_DISCORD_CHANNEL``).
-  ``phone=False`` nudges (meeting prep) go to Discord only and do not count against the budget,
-  which limits phone interruptions.
+- ``phone=False`` nudges are not pushed and do not count against the budget, which limits
+  phone interruptions.
 """
 
 from __future__ import annotations
@@ -31,7 +30,6 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import cast
-from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -42,7 +40,6 @@ from personal_assistant_api.calendar_service import owner_zone
 from personal_assistant_api.core import AuditActor, NotFoundError, ValidationError
 from personal_assistant_api.proposal_push import _post_ntfy, action_secret
 
-DIGESTS_CHANNEL = "1543332883970785351"  # Discord #digests
 DEFAULT_BUDGET = 8
 DEFAULT_NOVELTY_DAYS = 7
 QUEUE_LIFETIME = timedelta(hours=24)
@@ -92,34 +89,6 @@ def in_slot(now: datetime, slots: str, zone: ZoneInfo) -> bool:
         if abs(local - target) <= SLOT_TOLERANCE:
             return True
     return False
-
-
-def discord_poster(environ: Mapping[str, str]) -> Callable[[str], None] | None:
-    """Post to the digests channel as the Metis bot, or None when not configured."""
-    token = environ.get("DISCORD_BOT_TOKEN", "").strip()
-    channel = (
-        environ.get("NUDGE_DISCORD_CHANNEL")
-        or environ.get("MEETING_PREP_CHANNEL")
-        or DIGESTS_CHANNEL
-    ).strip()
-    if not (token and channel):
-        return None
-
-    def post(content: str) -> None:
-        request = Request(
-            f"https://discord.com/api/v10/channels/{channel}/messages",
-            data=json.dumps({"content": content[:1990]}).encode(),
-            headers={
-                "Authorization": f"Bot {token}",
-                "Content-Type": "application/json",
-                "User-Agent": "DiscordBot (metis, 1.0)",
-            },
-            method="POST",
-        )
-        with urlopen(request, timeout=20):  # noqa: S310 - fixed Discord API host
-            pass
-
-    return post
 
 
 def day_start(now: datetime, zone: ZoneInfo) -> datetime:
@@ -332,7 +301,6 @@ class NudgeService:
         base_url: str = "",
         secret: str | None = None,
         post: Callable[[dict[str, object]], None] = _post_ntfy,
-        discord: Callable[[str], None] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         zone: ZoneInfo | None = None,
     ) -> None:
@@ -343,7 +311,6 @@ class NudgeService:
         self.base_url = base_url
         self.secret = secret
         self.post = post
-        self.discord = discord
         self.clock = clock
         self.zone = zone or owner_zone()
 
@@ -355,7 +322,6 @@ class NudgeService:
             topic=environ.get("NTFY_TOPIC", "").strip(),
             base_url=environ.get("PROPOSAL_ACTION_BASE_URL", "").strip(),
             secret=action_secret(environ),
-            discord=discord_poster(environ),
         )
 
     @property
@@ -374,8 +340,8 @@ class NudgeService:
         phone: bool = True,
         deliver_after: datetime | None = None,
     ) -> dict[str, object]:
-        """Record one nudge. Urgent ones go out now: to the phone (unless ``phone=False``) and to
-        Discord, whichever are configured; otherwise they wait for the next delivery run."""
+        """Record one nudge. Urgent phone nudges go out now when ntfy is configured; otherwise
+        they wait for the next delivery run."""
         if not _FEATURE.match(feature):
             raise ValidationError("feature must be a lowercase slug")
         if not title.strip() or not dedupe_key.strip():
@@ -410,20 +376,19 @@ class NudgeService:
         )
         pushes = phone and self.can_push
         due = deliver_after is None or deliver_after <= now
-        if status == "QUEUED" and urgent and due and (pushes or self.discord is not None):
-            row = {
-                "id": nudge_id,
-                "title": title.strip(),
-                "body": body.strip(),
-                "link": link,
-                "scope": scope,
-                "urgent": True,
-                "phone": phone,
-            }
-            if pushes:
-                self._push_one(row, now)
-            if self.discord is not None:
-                self.discord(self._discord_text([row], now))
+        if status == "QUEUED" and urgent and due and pushes:
+            self._push_one(
+                {
+                    "id": nudge_id,
+                    "title": title.strip(),
+                    "body": body.strip(),
+                    "link": link,
+                    "scope": scope,
+                    "urgent": True,
+                    "phone": phone,
+                },
+                now,
+            )
             self.repository.mark_sent([nudge_id], now)
             status = "SENT"
         return {"id": str(nudge_id), "status": status, "reason": reason}
@@ -431,7 +396,7 @@ class NudgeService:
     def deliver(self, include_normal: bool = True) -> dict[str, object]:
         """Send queued urgent nudges, plus normal ones when this run is a delivery slot.
 
-        Returns the Discord text (empty when nothing went out).
+        ``text`` is a count only. Nudge titles and bodies are not printed.
         """
         now = self.clock()
         expired = self.repository.expire_queued(now - QUEUE_LIFETIME)
@@ -452,7 +417,7 @@ class NudgeService:
         sent = urgent + allowed
         self.repository.mark_sent([cast(UUID, row["id"]) for row in sent], now)
         return {
-            "text": self._discord_text(sent, now) if sent else "",
+            "text": f"sent {len(sent)}" if sent else "",
             "sent": len(sent),
             "held": len(normal) - len(allowed),
             "expired": expired,
@@ -504,10 +469,6 @@ class NudgeService:
 
     # ------------------------------------------------------------------ delivery
 
-    def _feedback_url(self, nudge_id: UUID, now: datetime) -> str:
-        assert self.secret is not None
-        return feedback_url(self.base_url, self.secret, nudge_id, now.timestamp())
-
     def _push_one(self, row: Mapping[str, object], now: datetime) -> None:
         nudge_id = cast(UUID, row["id"])
         work = row["scope"] == "WORK"
@@ -519,7 +480,7 @@ class NudgeService:
             {
                 "topic": self.topic,
                 "title": "Metis: work alert" if work else f"Metis: {row['title']}"[:200],
-                "message": "Details in Discord #digests." if work else str(row["body"] or "")[:500],
+                "message": "Open Metis." if work else str(row["body"] or "")[:500],
                 "priority": 4,
                 "tags": ["bell"],
                 "actions": [
@@ -553,46 +514,12 @@ class NudgeService:
             }
         )
 
-    def _discord_text(self, rows: list[dict[str, object]], now: datetime) -> str:
-        """A slot bundle (one line each), or a single nudge posted on its own with its full body."""
-        if len(rows) == 1 and rows[0]["urgent"]:
-            row = rows[0]
-            lines = [f"**{row['title']}**", str(row["body"] or "").strip()[:1700]]
-            lines.append(self._links(row, now))
-            return "\n".join(line for line in lines if line)
-        local = now.astimezone(self.zone)
-        lines = [f"**Metis · {local:%H:%M}** — {len(rows)} nudge{'s' if len(rows) != 1 else ''}"]
-        cap = max(300, 1500 // len(rows))  # stay well inside Discord's 2000 characters
-        for row in rows:
-            body = str(row["body"] or "").strip()
-            body = body if len(body) <= cap else body[: cap - 1].rstrip() + "…"
-            line = f"• {'🚨 ' if row['urgent'] else ''}**{row['title']}**"
-            links = self._links(row, now)
-            if links:
-                line += f" · {links}"
-            if "\n" in body:  # multi-line plans (shutdown) keep their lines
-                line += "\n" + body
-            elif body:
-                line += f" — {body}"
-            lines.append(line)
-        return "\n".join(lines)
-
-    def _links(self, row: Mapping[str, object], now: datetime) -> str:
-        links = []
-        link = str(row.get("link") or "")
-        if link.startswith("http"):
-            links.append(f"[open]({link})")
-        if self.secret and self.base_url:
-            links.append(f"[rate]({self._feedback_url(cast(UUID, row['id']), now)})")
-        return " · ".join(links)
-
-
 def main() -> None:
     from personal_assistant_api.database import session_factory
 
     parser = argparse.ArgumentParser(prog="python -m personal_assistant_api.nudges")
     sub = parser.add_subparsers(dest="command", required=True)
-    deliver = sub.add_parser("deliver", help="send due nudges; prints the Discord text")
+    deliver = sub.add_parser("deliver", help="send due nudges; prints a count when any went out")
     deliver.add_argument(
         "--slots",
         default=None,

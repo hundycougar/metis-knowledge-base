@@ -6,7 +6,8 @@ read-only Gmail tokens): ``python -m personal_assistant_api.travel_email [--days
 
 Each sender has a small parser over the email's visible text, tested on real emails; nothing is
 sent to a model. Booking-looking mail from travel senders that no parser handles is captured to
-the Metis inbox instead, so personal trips are not lost. Prints only problems (to Discord).
+the Metis inbox instead, so personal trips are not lost. Prints only problems (the job log
+keeps them).
 """
 
 from __future__ import annotations

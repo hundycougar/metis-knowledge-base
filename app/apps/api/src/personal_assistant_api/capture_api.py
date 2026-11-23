@@ -223,9 +223,6 @@ def decide_proposal(
 
 
 nudge_router = APIRouter(prefix="/capture/nudge")
-_NUDGE_LABELS = {"useful": "👍 Useful", "not_useful": "👎 Not useful", "mute": "🔕 Mute this kind"}
-
-
 def _nudge_service(session: Session = Depends(get_session)) -> Generator[NudgeService]:
     try:
         yield NudgeService(NudgeRepository(session))
@@ -254,29 +251,6 @@ def _page(title: str, inner: str) -> HTMLResponse:
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         f"<title>Metis</title><body style='font-family:system-ui;max-width:32rem;margin:2rem auto;"
         f"padding:0 1rem'><h3>{escape(title)}</h3>{inner}</body>"
-    )
-
-
-@nudge_router.get("/{nudge_id}", tags=["capture"], response_class=HTMLResponse)
-def nudge_feedback_page(
-    nudge_id: UUID, exp: int, sig: str, service: NudgeService = Depends(_nudge_service)
-) -> HTMLResponse:
-    """The page a Discord "rate" link opens: three buttons that POST back with the same link."""
-    from html import escape
-
-    _check_nudge_link(nudge_id, exp, sig)
-    nudge = service.repository.get(nudge_id)
-    if nudge is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nudge not found")
-    buttons = "".join(
-        f"<form method=post action='/capture/nudge/{nudge_id}/{action}?exp={exp}&sig={sig}'"
-        f" style='display:inline'><button style='font-size:1.1rem;margin:.3rem'>{label}"
-        "</button></form>"
-        for action, label in _NUDGE_LABELS.items()
-    )
-    current = f"<p>Current: {escape(str(nudge['feedback']))}</p>" if nudge["feedback"] else ""
-    return _page(
-        str(nudge["title"]), f"<p>{escape(str(nudge['body'] or ''))}</p>{current}{buttons}"
     )
 
 

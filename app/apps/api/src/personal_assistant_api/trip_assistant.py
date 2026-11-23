@@ -697,7 +697,8 @@ class TripAssistant:
                     "trip_debrief",
                     trip.key,
                     f"Back from {trip.city}: 2-minute debrief",
-                    "Reply to Metis in Discord with: what went well, follow-ups, and places worth "
+                    "Ask Metis, or use the Review tab: what went well, follow-ups, "
+                    "and places worth "
                     "remembering (food, coffee, gym). It goes into next trip's brief.",
                     scope=trip.scope,
                 )

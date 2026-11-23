@@ -7,7 +7,7 @@ flight events ("[EXT] CHANGED: AA 5424 PNS→DCA, dep 6:20 AM · Arlington Trip 
 Calendar]"); the airports are in the title and the confirmation code, when there is one, is in
 the notes. This reads them from the Mac (EventKit via HostInclusion, like mac_calendar.py) for a
 window around today and replaces that window in Metis, so cancelled bookings drop out. Silent
-on success and when the Mac is offline; prints only real problems (delivered to Discord).
+on success and when the Mac is offline; prints only real problems (the job log keeps them).
 
 The first successful run backfills from BACKFILL_FROM (marker file); later runs cover the window.
 Manual backfill: metis_travel_sync.py --since 2026-01-01

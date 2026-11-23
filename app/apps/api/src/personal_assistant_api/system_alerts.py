@@ -2,7 +2,7 @@
 
 Beszel posts each alert through its Shoutrrr ``generic`` notifier with ``template=json``:
 ``{"title": ..., "message": "<text>\\n\\n<link to the system in Beszel>"}``. Each one becomes a
-``system-alert`` nudge, so mute, novelty, the daily budget and phone/Discord delivery apply as for
+``system-alert`` nudge, so mute, novelty, the daily budget and phone delivery apply as for
 every other proactive feature. A system going down or a container turning unhealthy (titles carry
 a red circle) is urgent; threshold crossings and recoveries wait for the next delivery slot.
 
