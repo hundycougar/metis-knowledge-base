@@ -6,6 +6,12 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-23 — Cursor Grok — Runner ntfy stdin
+
+- Why: ssh joins announce()'s argv and the server shell splits it, so a title with spaces arrived as many words and a title with `$(...)` could run. The push still returned success.
+- Now: the ssh command is only the fixed capture-worker launcher. Title, message, and tag are a JSON literal on stdin, after the loader. `run-job.sh` is unchanged: its extra arguments are a sanitized job slug and the exit code, not model text.
+- Loose ends: do not merge or deploy. The box runner file was never replaced for 66d9674.
+
 ## 2026-11-23 — Cursor Grok — Runner ntfy via the server
 
 - Why: The box runner posted finished-job ntfy itself and got HTTP 429 from ntfy.sh. The payload was fine.

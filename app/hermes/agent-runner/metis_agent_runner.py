@@ -219,19 +219,31 @@ NTFY_SEND = [
     "docker", "exec", "-i", "personal-assistant-design-capture-worker-1",
     "uv", "run", "--no-sync", "python", "-W", "ignore", "-",
 ]
-NTFY_PY = """import os, sys
+# python - reads this whole stdin as the program, so the payload is a JSON
+# literal after the loader. The ssh argv stays the fixed NTFY_SEND list:
+# OpenSSH would join extra arguments and the remote shell would split them.
+NTFY_PY = """import json, os, sys
 from personal_assistant_api.proposal_push import _post_ntfy
 topic = os.environ.get("NTFY_TOPIC", "").strip()
 if not topic:
     sys.exit("ntfy not configured")
-_post_ntfy({
-    "topic": topic,
-    "title": sys.argv[1],
-    "message": sys.argv[2],
-    "tags": [sys.argv[3]],
-})
-print("ntfy sent")
+_payload = json.loads(
 """
+
+
+def ntfy_program(note: dict[str, object]) -> str:
+    body = {
+        "title": note["title"],
+        "message": note["message"],
+        "tags": list(note.get("tags") or ["white_check_mark"]),
+    }
+    return (
+        f"{NTFY_PY}{json.dumps(json.dumps(body))}\n"
+        ")\n"
+        '_payload["topic"] = topic\n'
+        "_post_ntfy(_payload)\n"
+        'print("ntfy sent")\n'
+    )
 
 
 def title_of(markdown: str, fallback: str) -> str:
@@ -354,12 +366,10 @@ class Runner:
 
     def announce(self, title: str, scope: str | None = None, *, saved: bool = True) -> None:
         note = job_finished_notification(title, scope, saved=saved)
-        tags = note.get("tags") or ["white_check_mark"]
-        command = [*NTFY_SEND, str(note["title"]), str(note["message"]), str(tags[0])]
         try:
             completed = subprocess.run(
-                command,
-                input=NTFY_PY,
+                list(NTFY_SEND),
+                input=ntfy_program(note),
                 text=True,
                 capture_output=True,
                 timeout=75,
