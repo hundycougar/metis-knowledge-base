@@ -75,6 +75,8 @@ def test_work_notification_carries_no_content_or_buttons() -> None:
 
     assert "dentist" not in str(payload).lower()
     assert "actions" not in payload
+    assert payload["message"] == "Review it in the Review tab or ask Metis."
+    assert "Discord" not in str(payload)
 
 
 class StubTriage:

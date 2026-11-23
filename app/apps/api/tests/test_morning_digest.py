@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from personal_assistant_api.morning_digest import MorningDigestService, chunks, email_html
+from personal_assistant_api.morning_digest import MorningDigestService, email_html
 
 DAY = date(2026, 10, 8)
 ZONE = ZoneInfo("America/Chicago")
@@ -28,18 +28,22 @@ class FakeSession:
 
 
 class FakeKnowledge:
-    def __init__(self) -> None:
+    def __init__(self, record: dict[str, object]) -> None:
+        self.record = record
         self.merged: list[tuple[object, dict[str, object]]] = []
 
     def merge_metadata(self, document_id: object, values: dict[str, object]) -> None:
         self.merged.append((document_id, values))
+        meta = dict(self.record.get("metadata") or {})
+        meta.update(values)
+        self.record["metadata"] = meta
 
 
 class FakeView:
     def __init__(self, priorities: list[dict[str, object]], meta: dict[str, object]) -> None:
         self._priorities = priorities
         self.record = {"id": uuid4(), "metadata": meta}
-        self.knowledge = FakeKnowledge()
+        self.knowledge = FakeKnowledge(self.record)
 
     def _require_v2(self, day: date) -> dict[str, object]:
         return self.record
@@ -101,8 +105,8 @@ def test_deliver_sends_briefing_and_news_once_per_day() -> None:
     out = service.deliver(DAY)
 
     assert out["sent"] is True and out["has_news"] is True
-    text = "".join(posts)
-    assert "File expenses" in text and "Model X shipped" in text
+    assert posts == []  # a Discord callable is attached and must not be used
+    assert "File expenses" in mails[0][2] and "Model X shipped" in mails[0][2]
     assert [m[0] for m in mails] == ["a@example.com", "b@example.com"]
     assert mails[0][1] == "Morning digest — Thu Oct 8"
     assert "<li>Model X shipped</li>" in mails[0][2]
@@ -119,21 +123,29 @@ def test_deliver_skips_a_day_already_sent() -> None:
 
 
 def test_missing_news_still_sends_the_briefing_with_a_note() -> None:
-    service, _, posts, _ = _service(news=None)
+    service, _, posts, mails = _service(news=None)
 
     out = service.deliver(DAY)
 
     assert out["has_news"] is False
-    assert "AI news was not ready this morning" in "".join(posts)
+    assert posts == []
+    assert "AI news was not ready this morning" in mails[0][2]
 
 
-def test_chunks_split_on_lines_under_the_discord_limit() -> None:
-    markdown = "".join(f"- line {i} " + "x" * 80 + "\n" for i in range(60))
+def test_throttled_wrapper_clears_discord_and_still_emails_once() -> None:
+    """morning_digest_throttled.py sets service.discord = None when no poster is configured."""
+    service, view, posts, mails = _service()
+    service.discord = None
 
-    parts = chunks(markdown, size=500)
+    first = service.deliver(DAY)
+    again = service.deliver(DAY)
 
-    assert all(len(p) <= 500 for p in parts)
-    assert "".join(parts) == markdown
+    assert first["sent"] is True and posts == []
+    assert [mail[0] for mail in mails] == ["a@example.com", "b@example.com"]
+    assert "Model X shipped" in mails[0][2]
+    assert again == {"date": "2026-10-08", "sent": False, "reason": "already sent"}
+    assert len(mails) == 2
+    assert view.knowledge.merged[0][1]["digest_sent_at"].startswith("2026-10-08T08:50")
 
 
 def test_email_html_does_not_pass_raw_html_through() -> None:
