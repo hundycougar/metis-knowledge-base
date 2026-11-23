@@ -2,10 +2,10 @@
 # Run one former Hermes script-only cron job on the box.
 # Usage: run-job.sh <job-name> <delivery> <script-file-in-~/.hermes/scripts>
 # Stdout is appended to the job log below. The old Discord delivery of that stdout is gone.
-# The failure branch is unchanged; Noodle is moving failure alerts to ntfy separately.
+# A non-zero exit (any delivery mode) sends one ntfy push: "Metis job failed", "<job> rc=<N>".
 set -uo pipefail
 # Job scripts docker-exec into the stack; re-exec under the docker group when this shell lacks it.
-if ! id -nG | tr " " "\n" | grep -qx docker && [ -z "${METIS_SG:-}" ]; then
+if getent group docker >/dev/null && ! id -nG | tr " " "\n" | grep -qx docker && [ -z "${METIS_SG:-}" ]; then
   export METIS_SG=1; exec sg docker -c "$(printf '%q ' "$0" "$@")"
 fi
 name="$1"; deliver="$2"; script="$3"
@@ -22,9 +22,23 @@ esac
 start=$(date -Is)
 timeout 3000 "${runner[@]}" >"$OUT" 2>>"$LOG"; rc=$?
 { echo "=== $start rc=$rc"; cat "$OUT"; } >>"$LOG"
-if [ "$deliver" = discord ] && [ $rc -ne 0 ]; then
-  msg="⚠️ Cronjob $name failed (exit $rc). See ~/metis/logs/cron/$name.log on noodle."$'\n'"$(tail -c 1200 "$OUT")"
-  # 2026-10-26: Metis (and its capture-worker) runs on the server; deliver through it.
-  printf '%s' "$msg" | ssh -T -o BatchMode=yes -o ConnectTimeout=20 metis-box /home/box/metis/bin/discord_post.sh >>"$LOG" 2>&1 || echo "$(date -Is) discord delivery FAILED" >>"$LOG"
+# Failure alert (2026-11-23): one short ntfy push through the app's ntfy sender
+# (proposal_push._post_ntfy) in the server's capture-worker, over SSH. The body is only "<job> rc=<N>",
+# never job output (work privacy). A failed or slow push is logged and never changes the exit code.
+NTFY_SEND=(ssh -T -o BatchMode=yes -o ConnectTimeout=20 metis-box docker exec -i personal-assistant-design-capture-worker-1 uv run --no-sync python -W ignore -)
+NTFY_PY='import os, sys
+from personal_assistant_api.proposal_push import _post_ntfy
+topic = os.environ.get("NTFY_TOPIC", "").strip()
+if not topic:
+    sys.exit("ntfy not configured")
+_post_ntfy({"topic": topic, "title": "Metis job failed", "message": f"{sys.argv[1]} rc={sys.argv[2]}", "tags": ["warning"]})
+print("ntfy sent")'
+if [ $rc -ne 0 ]; then
+  job=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')
+  if printf '%s\n' "$NTFY_PY" | timeout 60 "${NTFY_SEND[@]}" "$job" "$rc" >>"$LOG" 2>&1; then
+    echo "$(date -Is) failure alert sent (ntfy)" >>"$LOG"
+  else
+    echo "$(date -Is) failure alert FAILED (ntfy)" >>"$LOG"
+  fi
 fi
 exit $rc
