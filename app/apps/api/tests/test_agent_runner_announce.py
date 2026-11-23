@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -66,6 +70,65 @@ def test_announce_posts_through_the_server_capture_worker() -> None:
     assert work_command[-3:] == ["Metis job finished", "Saved in Metis.", "white_check_mark"]
     joined = " ".join(work_command)
     assert "pricing" not in joined.lower() and "Client" not in joined
+
+
+def test_remote_shell_keeps_the_title_intact_and_does_not_run_it(tmp_path: Path) -> None:
+    """ssh joins the remote argv and the server shell splits it again.
+
+    A stand-in `docker` then runs real Python on that split command, the way
+    `ssh host docker exec ... python -` does. The title is model output.
+    """
+    runner = _runner()
+    recorded = tmp_path / "payload.json"
+    id_ran = tmp_path / "id-ran"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    pkg = tmp_path / "personal_assistant_api"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "proposal_push.py").write_text(
+        "import json\n"
+        "def _post_ntfy(payload):\n"
+        f"    open({str(recorded)!r}, 'w').write(json.dumps(payload))\n"
+    )
+    (bindir / "id").write_text("#!/bin/sh\n" f"echo ran >> {id_ran}\n")
+    (bindir / "docker").write_text(
+        "#!/bin/sh\n"
+        'while [ $# -gt 0 ] && [ "$1" != python ]; do shift; done\n'
+        "shift\n"
+        f"exec {sys.executable} \"$@\"\n"
+    )
+    os.chmod(bindir / "id", 0o755)
+    os.chmod(bindir / "docker", 0o755)
+
+    real_run = subprocess.run
+
+    def ssh_then_remote_shell(command, input=None, timeout=None, **kwargs):
+        remote = list(command[command.index("metis-box") + 1 :])
+        env = os.environ.copy()
+        env["PATH"] = f"{bindir}{os.pathsep}{env.get('PATH', '')}"
+        env["PYTHONPATH"] = str(tmp_path)
+        env["NTFY_TOPIC"] = "server-topic"
+        return real_run(
+            ["sh", "-c", " ".join(remote)],
+            input=input,
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=timeout,
+        )
+
+    runner.subprocess.run = ssh_then_remote_shell
+    bot = object.__new__(runner.Runner)
+    title = 'Noodle "deploy" smoke test; $(id)'
+    bot.announce(title, None)
+
+    assert not id_ran.exists()
+    sent = json.loads(recorded.read_text())
+    assert sent["title"] == f"Metis job finished: {title}"
+    assert sent["message"] == "Saved in Metis."
+    assert sent["tags"] == ["white_check_mark"]
+    assert sent["topic"] == "server-topic"
 
 
 def test_announce_logs_and_continues_when_the_server_push_fails() -> None:
