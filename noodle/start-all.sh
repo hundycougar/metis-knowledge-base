@@ -9,7 +9,9 @@ echo "=== $(date -Is) start-all (post-hivelocity)"
 # Official Grok Bot Tailscale app is in use (2026-11-13). Do not start the self-run tailscaled.
 # pgrep -x tailscaled >/dev/null || { sudo mkdir -p /var/log/metis; sudo sh -c 'nohup /usr/sbin/tailscaled --state=/var/lib/tailscale/tailscaled.state >>/var/log/metis/tailscaled.log 2>&1 </dev/null &'; sleep 8; }
 pgrep -x dockerd >/dev/null || { sudo sh -c 'nohup dockerd >>/var/log/dockerd.log 2>&1 </dev/null &'; sleep 8; }
-pgrep -x cron >/dev/null || { [ -x /usr/sbin/cron ] && sudo /usr/sbin/cron; }
+# Reinstall cron, reload /home/box/metis/crontab.box, and start the daemon if a
+# box replacement wiped them (no-op when healthy).
+/home/box/metis/bin/ensure-cron.sh || true
 # Reinstall claude/codex if a box replacement wiped /usr/local (no-op when present).
 /home/box/metis/bin/ensure-cli-tools.sh || true
 /home/box/metis/bin/box_watchdog.sh
