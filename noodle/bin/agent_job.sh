@@ -12,6 +12,8 @@
 set -uo pipefail
 export HOME=/home/box PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 BIN=/home/box/metis/bin
+# Reinstall claude/codex if a box replacement wiped /usr/local (no-op when present).
+"$BIN/ensure-cli-tools.sh" || true
 JOB="${1:?usage: agent_job.sh <job> [--dry-run]}"; shift
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 CONF="$BIN/jobs/$JOB.conf"; PROMPT_FILE="$BIN/jobs/$JOB.prompt.md"

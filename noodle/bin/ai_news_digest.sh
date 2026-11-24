@@ -13,6 +13,8 @@
 set -uo pipefail
 export HOME=/home/box PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 BIN=/home/box/metis/bin
+# Reinstall claude/codex if a box replacement wiped /usr/local (no-op when present).
+"$BIN/ensure-cli-tools.sh" || true
 LOG=/home/box/metis/logs/ai-news-digest.log
 DAY="${1:-$(TZ=America/Chicago date +%F)}"
 HEADING='# 🤖 AI News Highlights'
