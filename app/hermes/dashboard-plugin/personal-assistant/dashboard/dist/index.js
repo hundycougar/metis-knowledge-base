@@ -1385,6 +1385,11 @@
   }
 
   // ---------------------------------------------------------------- Today
+  function newSeedKey() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    return "seed-" + Date.now().toString(16) + Math.random().toString(16).slice(2);
+  }
+
   function Today(props) {
     const [counts, setCounts] = React.useState(null);
     const [inbox, setInbox] = React.useState([]);
@@ -1441,6 +1446,11 @@
         .then(function () { say("Marked reviewed."); load(); })
         .catch(function (x) { say(x.message, true); });
     }
+    function saveSeed(id) {
+      post("/writing/seeds", { inbox_item_id: id })
+        .then(function (d) { say(d.duplicate ? "Already saved as a seed." : "Saved as a seed."); })
+        .catch(function (x) { say(x.message, true); });
+    }
     function recommend() {
       say("Thinking…");
       post("/recommend", { limit: 5 })
@@ -1492,6 +1502,7 @@
                     i.attachment.size ? " · " + fmtSize(i.attachment.size) : "") : null),
                 h("span", { className: "flex gap-2 shrink-0" },
                   h("button", { className: primaryCls, type: "button", onClick: function () { convert(i.id); } }, "Turn into task"),
+                  h("button", { className: btnCls, type: "button", onClick: function () { saveSeed(i.id); } }, "Save as seed"),
                   h("button", { className: btnCls, type: "button", onClick: function () { review(i.id); } }, "Reviewed")));
             }))
           : h("p", { className: "text-xs text-muted-foreground" }, "Inbox is clear.")),
@@ -3699,6 +3710,19 @@
         .then(function () { setBusy(false); saved("Notes saved."); })
         .catch(function (x) { setBusy(false); say(x.message, true); });
     }
+    function saveSelection() {
+      var text = "";
+      var active = document.activeElement;
+      if (active && active.tagName === "TEXTAREA" && active.selectionStart != null && active.selectionEnd != null) {
+        text = active.value.slice(active.selectionStart, active.selectionEnd);
+      }
+      if (!text.trim() && window.getSelection) text = String(window.getSelection());
+      text = text.trim();
+      if (!text) return say("Select the words to save as a seed.", true);
+      post("/writing/seeds", { body: text, idempotency_key: newSeedKey(), source: "DAILY", date: day })
+        .then(function (d) { say(d.duplicate ? "Already saved as a seed." : "Saved selection as a seed."); })
+        .catch(function (x) { say(x.message, true); });
+    }
     function complete(item) {
       post("/tasks/" + item.id + "/complete", {}).then(function () { saved('Done: "' + item.title + '".'); })
         .catch(function (x) { say(x.message, true); });
@@ -3770,8 +3794,10 @@
             : h("div", { className: "metis-doc border", style: { minHeight: "12rem", padding: "1rem" } },
                 h(Editor, { key: day, getValue: function () { return data.notes || ""; },
                   onChange: function (md) { notesRef.current = md; setDirty(true); }, uploadImage: uploadImageForNote })),
-          h("button", { className: primaryCls, type: "button", disabled: busy || !dirty, onClick: saveNotes },
-            busy ? "Saving…" : "Save notes" + (dirty ? " •" : "")))),
+          h("div", { className: "flex gap-2 flex-wrap" },
+            h("button", { className: primaryCls, type: "button", disabled: busy || !dirty, onClick: saveNotes },
+              busy ? "Saving…" : "Save notes" + (dirty ? " •" : "")),
+            h("button", { className: btnCls, type: "button", onClick: saveSelection }, "Save selection as seed")))),
       (data.promotables || []).length ? h("div", { className: "space-y-1" },
         h("div", { className: "text-sm font-medium" }, "Open items you could promote to tasks"),
         data.promotables.map(function (it, i) {
@@ -4127,6 +4153,64 @@
         })) : null);
   }
 
+  function Writing() {
+    const [seeds, setSeeds] = React.useState([]);
+    const [body, setBody] = React.useState("");
+    const [msg, setMsg] = React.useState("");
+    const [err, setErr] = React.useState(false);
+    const [archive, setArchive] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
+    const keyRef = React.useRef("");
+    function say(text, isErr) { setMsg(text); setErr(!!isErr); }
+    function load(showArchive) {
+      api("/writing/seeds" + (showArchive ? "?status=ARCHIVED" : ""))
+        .then(function (d) { setSeeds(d.seeds || []); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    React.useEffect(function () { load(archive); }, [archive]);
+    function capture(e) {
+      e.preventDefault();
+      var text = body.trim();
+      if (!text) return;
+      if (!keyRef.current) keyRef.current = newSeedKey();
+      setBusy(true);
+      post("/writing/seeds", { body: text, idempotency_key: keyRef.current, source: "UI" })
+        .then(function (d) {
+          setBusy(false);
+          keyRef.current = "";
+          setBody("");
+          say(d.duplicate ? "Already saved." : "Seed saved.");
+          load(archive);
+        })
+        .catch(function (x) { setBusy(false); say(x.message, true); });
+    }
+    function hide(id) {
+      post("/writing/seeds/" + id + "/archive", {})
+        .then(function () { say("Archived. The seed is still stored."); load(archive); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    return h("div", { className: "space-y-4" },
+      h("div", null,
+        h("h2", { className: "text-lg font-semibold" }, "Writing"),
+        h("p", { className: "text-sm text-muted-foreground mt-1" },
+          "This is the greenhouse. A seed waits here until you promote it.")),
+      h("form", { onSubmit: capture, className: "flex gap-2" },
+        h("input", { className: inputCls, value: body, placeholder: "A sentence you don't want to lose",
+          onChange: function (e) { setBody(e.target.value); keyRef.current = ""; } }),
+        h("button", { className: primaryCls, type: "submit", disabled: busy }, "Capture")),
+      h("label", { className: "flex items-center gap-2 text-sm" },
+        h("input", { type: "checkbox", checked: archive, onChange: function (e) { setArchive(e.target.checked); } }),
+        "Show archive"),
+      h(Notice, { text: msg, error: err }),
+      seeds.length ? h("div", { className: "space-y-2" }, seeds.map(function (seed) {
+        return h("div", { key: seed.id, className: "rounded-md border p-3 flex items-start justify-between gap-3" },
+          h("div", null,
+            h("div", { className: "text-sm", style: { whiteSpace: "pre-wrap" } }, seed.body),
+            h("div", { className: "text-xs text-muted-foreground mt-1" }, seed.source + " · " + seed.status)),
+          archive ? null : h("button", { className: btnCls, type: "button", onClick: function () { hide(seed.id); } }, "Archive"));
+      })) : h("p", { className: "text-sm text-muted-foreground" }, archive ? "No archived seeds." : "No open seeds."));
+  }
+
   function MetisPage() {
     const [view, setView] = React.useState("daily");
     const [nonce, setNonce] = React.useState(0);
@@ -4145,7 +4229,7 @@
     React.useEffect(loadCounts, []);
     const tabs = [["daily", "Daily"], ["today", "Today"], ["tasks", "Tasks"], ["review", "Review" + (pending ? " (" + pending + ")" : "")],
                   ["planning", "Planning"], ["engagements", "Engagements"],
-                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["health", "PlatformHealth"], ["admin", "Admin"]];
+                  ["memories", "Memories"], ["about", "About"], ["people", "People"], ["map", "Map"], ["travel", "Travel"], ["activity", "Activity"], ["knowledge", "Knowledge"], ["writing", "Writing"], ["health", "PlatformHealth"], ["admin", "Admin"]];
     return h("div", { className: "space-y-4 metis-root" },
       h("div", null,
         h("h1", { className: "text-xl font-semibold" }, "Metis"),
@@ -4167,6 +4251,7 @@
       view === "travel" ? h(Travel, null) : null,
       view === "activity" ? h(Activity, null) : null,
       view === "knowledge" ? h(Knowledge, null) : null,
+      view === "writing" ? h(Writing, null) : null,
       view === "daily" ? h(Daily, null) : null,
       view === "health" ? h(Health, null) : null,
       view === "admin" ? h(Admin, null) : null);

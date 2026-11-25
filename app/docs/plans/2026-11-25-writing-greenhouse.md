@@ -1,7 +1,7 @@
 # Writing greenhouse
 
 **Date:** 2026-11-25
-**Status:** In review. James accepted the six defaults on 2026-11-25 (PR #16, 3:39 PM CT). Design only. This is not approval to build, merge, or deploy.
+**Status:** Slice A (seed inbox) is implemented for review. Not deployed. Later slices are not approved to build. James accepted the six defaults on 2026-11-25 (PR #16).
 **Owner:** James Dolence. The greenhouse is a private place to keep the stories, posts, and articles he does not want to lose.
 **Source:** James, 2026-11-25. He asked for a journal and writing greenhouse inside Metis, compared Scrivener, Novelcrafter, Plottr, Campfire, World Anvil, Dabble, Sudowrite, Ulysses, Drafts, and Obsidian, and picked eight capabilities for v1.
 
@@ -92,7 +92,7 @@ No greenhouse tables exist. The pieces below are what v1 reuses. Counts of live 
 
 Alembic head is `0042_travel_scope_override`, which revises `0041_engagements`. That matches the belief in the request. The chain is linear: `0001` through `0042` under `app/apps/api/migrations/versions/`. `0042` adds `scope_override` on flights, stays, and charges and does not insert rows. The next greenhouse revision is `0043`.
 
-`test_engagements.py` locks the MCP surface at 94 tools and the focus-lens allowlist at 39. The engagements plan's "93 / 39" is older than that test. This plan uses 94 and 39.
+Before slice A, `test_engagements.py` locked the MCP surface at 94 tools and the focus-lens allowlist at 39. Slice A moves those assertions to 96 and 40 (`assistant.writing.seeds` on the focus lens, `assistant.writing.capture` on the full token only).
 
 ### Entities, scope, archive, audit
 

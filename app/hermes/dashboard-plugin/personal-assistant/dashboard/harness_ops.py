@@ -88,6 +88,66 @@ _DAILY_ACTIONS = {
 }
 
 
+def _writing(session):
+    from personal_assistant_api.writing_service import WritingService
+
+    return WritingService(CoreRepository(session), actor=ACTOR)
+
+
+def _daily_note_id(session, day):
+    from sqlalchemy import text
+
+    row = session.execute(
+        text(
+            """
+            SELECT kd.id FROM knowledge_documents kd
+            JOIN entities e ON e.id = kd.id
+            WHERE kd.document_type = 'DAILY' AND e.archived_at IS NULL
+              AND kd.metadata->>'daily_date' = :day
+            LIMIT 1
+            """
+        ),
+        {"day": day},
+    ).first()
+    if row is None:
+        raise ValueError("Save the daily note before saving a selection as a seed")
+    return row[0]
+
+
+def _seed_payload(result):
+    return {
+        key: (str(value) if isinstance(value, UUID) else value) for key, value in result.items()
+    }
+
+
+def writing_seeds_list(session, args):
+    return _writing(session).list_seeds(args.get("status") or None)
+
+
+def writing_seed_capture(session, args):
+    service = _writing(session)
+    if args.get("inbox_item_id"):
+        return _seed_payload(service.capture_inbox_item(_parse_uuid(args["inbox_item_id"])))
+    document_id = _parse_uuid(args.get("source_document_id"))
+    source = str(args.get("source") or "UI")
+    if source == "DAILY" and document_id is None and args.get("date"):
+        document_id = _daily_note_id(session, str(args["date"]))
+    return _seed_payload(
+        service.capture(
+            str(args.get("body") or ""),
+            idempotency_key=str(args.get("idempotency_key") or ""),
+            source=source,
+            scope=args.get("scope") or "PERSONAL",
+            source_document_id=document_id,
+            source_item_id=_parse_uuid(args.get("source_item_id")),
+        )
+    )
+
+
+def writing_seed_archive(session, args):
+    return _seed_payload(_writing(session).archive(_parse_uuid(args["seed_id"])))
+
+
 def daily(session, args):
     """The Daily View (Wave 2) through the service layer: view, notes, meeting notes, promote."""
     from personal_assistant_api.daily_notes import DailyNoteService, handle
@@ -976,6 +1036,9 @@ OPS = {
     "about_reorder": about_reorder,
     "about_answer": about_answer,
     "grooming_decide": grooming_decide,
+    "writing_seeds_list": writing_seeds_list,
+    "writing_seed_capture": writing_seed_capture,
+    "writing_seed_archive": writing_seed_archive,
 }
 
 REPLY_MARK = "@@harness-reply@@ "
