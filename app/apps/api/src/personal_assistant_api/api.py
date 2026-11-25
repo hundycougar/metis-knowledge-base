@@ -405,6 +405,50 @@ class WritingSeedRequest(BaseModel):
     source_item_id: UUID | None = None
 
 
+class WritingWorkRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    kind: Literal["STORY", "ARTICLE", "CAMPAIGN", "THREAD"] = "STORY"
+    synopsis: str | None = None
+    scope: Literal["PERSONAL", "WORK", "SHARED"] = "PERSONAL"
+    status: Literal["SEED", "PLANNING", "DRAFTING", "REVISING", "PARKED", "DONE"] = "PLANNING"
+    embed_prose: bool = False
+
+
+class WritingWorkUpdate(BaseModel):
+    title: str | None = None
+    kind: Literal["STORY", "ARTICLE", "CAMPAIGN", "THREAD"] | None = None
+    synopsis: str | None = None
+    scope: Literal["PERSONAL", "WORK", "SHARED"] | None = None
+    status: Literal["SEED", "PLANNING", "DRAFTING", "REVISING", "PARKED", "DONE"] | None = None
+    embed_prose: bool | None = None
+
+
+class WritingSectionRequest(BaseModel):
+    title: str = ""
+    body_markdown: str = ""
+    synopsis: str = ""
+    pov: str = ""
+
+
+class WritingSectionUpdate(BaseModel):
+    body_markdown: str | None = None
+    title: str | None = None
+    synopsis: str | None = None
+    pov: str | None = None
+    status: Literal["IDEA", "SKETCHED", "DRAFTED", "REVISED", "CUT"] | None = None
+
+
+class WritingMoveRequest(BaseModel):
+    expected_rank: str = Field(min_length=1, max_length=80)
+    before_id: UUID | None = None
+    after_id: UUID | None = None
+
+
+class WritingPromoteRequest(BaseModel):
+    kind: Literal["work", "section"]
+    work_id: UUID | None = None
+
+
 class PriorityRecommendationRequest(BaseModel):
     now: datetime
     available_minutes: int = Field(ge=1, le=1_440)
@@ -740,6 +784,184 @@ def archive_writing_seed(
     """Hide a seed. The row and its audit event stay."""
     try:
         return _writing(service).archive(seed_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/writing/seeds/{seed_id}/promote", tags=["writing"])
+def promote_writing_seed(
+    seed_id: UUID,
+    request: WritingPromoteRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _writing(service).promote_seed(seed_id, kind=request.kind, work_id=request.work_id)
+    except (NotFoundError, ValidationError, ConflictError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/writing/works", tags=["writing"])
+def list_writing_works(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    return _writing(service).list_works()
+
+
+@router.post("/writing/works", status_code=status.HTTP_201_CREATED, tags=["writing"])
+def create_writing_work(
+    request: WritingWorkRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).create_work(
+            request.title,
+            kind=request.kind,
+            synopsis=request.synopsis,
+            scope=request.scope,
+            status=request.status,
+            embed_prose=request.embed_prose,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/writing/works/{work_id}", tags=["writing"])
+def get_writing_work(
+    work_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).get_work(work_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/writing/works/{work_id}", tags=["writing"])
+def update_writing_work(
+    work_id: UUID,
+    request: WritingWorkUpdate,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _writing(service).update_work(
+            work_id, request.model_dump(exclude_unset=True)
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/writing/works/{work_id}", tags=["writing"])
+def delete_writing_work(work_id: UUID) -> None:
+    """Works are archived. This route refuses a hard delete."""
+    raise HTTPException(
+        status.HTTP_405_METHOD_NOT_ALLOWED,
+        f"Work {work_id} is archived, not deleted",
+    )
+
+
+@router.post("/writing/works/{work_id}/archive", tags=["writing"])
+def archive_writing_work(
+    work_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).archive_work(work_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.post(
+    "/writing/works/{work_id}/sections",
+    status_code=status.HTTP_201_CREATED,
+    tags=["writing"],
+)
+def add_writing_section(
+    work_id: UUID,
+    request: WritingSectionRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _writing(service).add_section(
+            work_id,
+            title=request.title,
+            body_markdown=request.body_markdown,
+            synopsis=request.synopsis,
+            pov=request.pov,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/writing/sections/{section_id}", tags=["writing"])
+def get_writing_section(
+    section_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).get_section(section_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.patch("/writing/sections/{section_id}", tags=["writing"])
+def save_writing_section(
+    section_id: UUID,
+    request: WritingSectionUpdate,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _writing(service).save_section(section_id, **request.model_dump(exclude_unset=True))
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/writing/sections/{section_id}/move", tags=["writing"])
+def move_writing_section(
+    section_id: UUID,
+    request: WritingMoveRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _writing(service).move_section(
+            section_id,
+            expected_rank=request.expected_rank,
+            before_id=request.before_id,
+            after_id=request.after_id,
+        )
+    except (NotFoundError, ValidationError, ConflictError) as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/writing/sections/{section_id}/cut", tags=["writing"])
+def cut_writing_section(
+    section_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).cut_section(section_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/writing/sections/{section_id}/snapshot", tags=["writing"])
+def snapshot_writing_section(
+    section_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).snapshot_section(section_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/writing/sections/{section_id}/revisions", tags=["writing"])
+def list_writing_revisions(
+    section_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).list_revisions(section_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/writing/revisions/{revision_id}/restore", tags=["writing"])
+def restore_writing_revision(
+    revision_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).restore_revision(revision_id)
     except (NotFoundError, ValidationError) as error:
         raise _translate_error(error) from error
 

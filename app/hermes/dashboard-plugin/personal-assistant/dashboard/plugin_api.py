@@ -1302,6 +1302,86 @@ def writing_seed_archive(seed_id: str) -> dict[str, object]:
     return _run_op("writing_seed_archive", {"seed_id": _require_uuid(seed_id, "seed_id")})
 
 
+@router.post("/writing/seeds/{seed_id}/promote")
+def writing_seed_promote(seed_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "writing_seed_promote",
+        {**body, "seed_id": _require_uuid(seed_id, "seed_id")},
+    )
+
+
+@router.get("/writing/works")
+def writing_works() -> dict[str, object]:
+    return _run_op("writing_works_list", {})
+
+
+@router.post("/writing/works")
+def writing_work_create(body: dict) -> dict[str, object]:
+    return _run_op("writing_work_create", body)
+
+
+@router.get("/writing/works/{work_id}")
+def writing_work_get(work_id: str) -> dict[str, object]:
+    return _run_op("writing_work_get", {"work_id": _require_uuid(work_id, "work_id")})
+
+
+@router.post("/writing/works/{work_id}/archive")
+def writing_work_archive(work_id: str) -> dict[str, object]:
+    return _run_op("writing_work_archive", {"work_id": _require_uuid(work_id, "work_id")})
+
+
+@router.get("/writing/sections/{section_id}")
+def writing_section_get(section_id: str) -> dict[str, object]:
+    return _run_op("writing_section_get", {"section_id": _require_uuid(section_id, "section_id")})
+
+
+@router.post("/writing/works/{work_id}/sections")
+def writing_section_add(work_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "writing_section_add",
+        {**body, "work_id": _require_uuid(work_id, "work_id")},
+    )
+
+
+@router.patch("/writing/sections/{section_id}")
+def writing_section_save(section_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "writing_section_save",
+        {**body, "section_id": _require_uuid(section_id, "section_id")},
+    )
+
+
+@router.post("/writing/sections/{section_id}/cut")
+def writing_section_cut(section_id: str) -> dict[str, object]:
+    return _run_op("writing_section_cut", {"section_id": _require_uuid(section_id, "section_id")})
+
+
+@router.post("/writing/sections/{section_id}/move")
+def writing_section_move(section_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "writing_section_move",
+        {**body, "section_id": _require_uuid(section_id, "section_id")},
+    )
+
+
+@router.post("/writing/sections/{section_id}/snapshot")
+def writing_section_snapshot(section_id: str) -> dict[str, object]:
+    return _run_op(
+        "writing_section_snapshot",
+        {"section_id": _require_uuid(section_id, "section_id")},
+    )
+
+
+@router.get("/writing/sections/{section_id}/revisions")
+def writing_revisions(section_id: str) -> dict[str, object]:
+    return _run_op("writing_revisions", {"section_id": _require_uuid(section_id, "section_id")})
+
+
+@router.post("/writing/revisions/{revision_id}/restore")
+def writing_restore(revision_id: str) -> dict[str, object]:
+    return _run_op("writing_restore", {"revision_id": _require_uuid(revision_id, "revision_id")})
+
+
 @router.get("/engagements")
 def engagements(status: str = "") -> dict[str, object]:
     """Career clients. Reads go through the service, same as the Planning tab."""

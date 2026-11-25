@@ -148,6 +148,13 @@ _TOOL_NAMES = {
     "assistant.calendar.propose",
     "assistant.writing.seeds",
     "assistant.writing.capture",
+    "assistant.writing.works",
+    "assistant.writing.section",
+    "assistant.writing.promote",
+    "assistant.writing.work.save",
+    "assistant.writing.section.save",
+    "assistant.writing.section.move",
+    "assistant.writing.restore",
 }
 _MAX_RESULT_LIMIT = 100
 RETRIEVE_MIN_EDGE_CONFIDENCE = 0.7
@@ -195,6 +202,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.knowledge.items",
         "assistant.person.dossier",
         "assistant.writing.seeds",
+        "assistant.writing.works",
     }
 )
 
@@ -779,6 +787,91 @@ class ApplicationMcpToolService:
         return cast(
             dict[str, object],
             _json_safe(self._writing().list_seeds(status, snippet=snippet)),
+        )
+
+    def writing_works(self, work_id: str | None) -> dict[str, object]:
+        if work_id is None:
+            return cast(dict[str, object], _json_safe(self._writing().list_works()))
+        return cast(
+            dict[str, object],
+            _json_safe(self._writing().get_work(_parse_identifier(work_id, "work_id"))),
+        )
+
+    def writing_section(self, section_id: str) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._writing().get_section(_parse_identifier(section_id, "section_id"))),
+        )
+
+    def writing_promote(self, values: dict[str, object]) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._writing().promote_seed(
+                    str(values["seed_id"]),
+                    kind=str(values["kind"]),
+                    work_id=cast(str | None, values.get("work_id")),
+                )
+            ),
+        )
+
+    def writing_work_save(self, values: dict[str, object]) -> dict[str, object]:
+        service = self._writing()
+        work_id = values.get("work_id")
+        if work_id:
+            changes = {key: value for key, value in values.items() if key != "work_id"}
+            return cast(dict[str, object], _json_safe(service.update_work(str(work_id), changes)))
+        return cast(
+            dict[str, object],
+            _json_safe(
+                service.create_work(
+                    str(values["title"]),
+                    kind=str(values.get("kind") or "STORY"),
+                    synopsis=cast(str | None, values.get("synopsis")),
+                    scope=cast(str | None, values.get("scope")),
+                    status=str(values.get("status") or "PLANNING"),
+                    embed_prose=bool(values.get("embed_prose") or False),
+                )
+            ),
+        )
+
+    def writing_section_save(self, values: dict[str, object]) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._writing().save_section(
+                    str(values["section_id"]),
+                    body_markdown=cast(str | None, values.get("body_markdown")),
+                    title=cast(str | None, values.get("title")),
+                    synopsis=cast(str | None, values.get("synopsis")),
+                    pov=cast(str | None, values.get("pov")),
+                    status=cast(str | None, values.get("status")),
+                )
+            ),
+        )
+
+    def writing_section_move(self, values: dict[str, object]) -> dict[str, object]:
+        if values.get("cut"):
+            return cast(
+                dict[str, object],
+                _json_safe(self._writing().cut_section(str(values["section_id"]))),
+            )
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._writing().move_section(
+                    str(values["section_id"]),
+                    expected_rank=cast(str | None, values.get("expected_rank")),
+                    before_id=cast(str | None, values.get("before_id")),
+                    after_id=cast(str | None, values.get("after_id")),
+                )
+            ),
+        )
+
+    def writing_restore(self, revision_id: str) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._writing().restore_revision(revision_id)),
         )
 
     def writing_capture(self, values: dict[str, object]) -> dict[str, object]:
@@ -3402,6 +3495,124 @@ def build_server(
             "scope": scope,
         }
         return call_service(lambda service: service.writing_capture(values))
+
+    @tool(name="assistant.writing.works")
+    def writing_works(work_id: str | None = None) -> dict[str, object]:
+        """List works, or one work's outline. Read-only.
+
+        Sections include title, synopsis, POV, status, and rank. They do not
+        include the prose. Use assistant.writing.section for one section's text.
+        """
+        if work_id is not None:
+            _parse_identifier(work_id, "work_id")
+        return call_service(lambda service: service.writing_works(work_id))
+
+    @tool(name="assistant.writing.section")
+    def writing_section(section_id: str) -> dict[str, object]:
+        """Read one section, including its markdown. Full token only."""
+        _parse_identifier(section_id, "section_id")
+        return call_service(lambda service: service.writing_section(section_id))
+
+    @tool(name="assistant.writing.promote")
+    def writing_promote(
+        seed_id: str, kind: str, work_id: str | None = None
+    ) -> dict[str, object]:
+        """Turn an open seed into a work or a section. The seed text stays."""
+        _parse_identifier(seed_id, "seed_id")
+        _validate_text(kind, "kind", maximum_length=20)
+        if work_id is not None:
+            _parse_identifier(work_id, "work_id")
+        values = {"seed_id": seed_id, "kind": kind, "work_id": work_id}
+        return call_service(lambda service: service.writing_promote(values))
+
+    @tool(name="assistant.writing.work.save")
+    def writing_work_save(
+        title: str | None = None,
+        kind: str = "STORY",
+        work_id: str | None = None,
+        synopsis: str | None = None,
+        scope: str = "PERSONAL",
+        status: str = "PLANNING",
+        embed_prose: bool = False,
+    ) -> dict[str, object]:
+        """Create a work, or update one. New works are PERSONAL unless scope is WORK.
+
+        SHARED is rejected. embed_prose records a choice and does not send prose anywhere.
+        """
+        if work_id is not None:
+            _parse_identifier(work_id, "work_id")
+        if title is not None:
+            _validate_text(title, "title", maximum_length=300)
+        _validate_text(kind, "kind", maximum_length=20)
+        _validate_text(scope, "scope", maximum_length=20)
+        _validate_text(status, "status", maximum_length=20)
+        values: dict[str, object] = {
+            "title": title,
+            "kind": kind,
+            "work_id": work_id,
+            "synopsis": synopsis,
+            "scope": scope,
+            "status": status,
+            "embed_prose": embed_prose,
+        }
+        return call_service(lambda service: service.writing_work_save(values))
+
+    @tool(name="assistant.writing.section.save")
+    def writing_section_save(
+        section_id: str,
+        body_markdown: str | None = None,
+        title: str | None = None,
+        synopsis: str | None = None,
+        pov: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, object]:
+        """Save a section. A body change stores the previous markdown first."""
+        _parse_identifier(section_id, "section_id")
+        if body_markdown is not None and len(body_markdown) > 200_000:
+            raise ValidationError("body_markdown is too long")
+        values = {
+            "section_id": section_id,
+            "body_markdown": body_markdown,
+            "title": title,
+            "synopsis": synopsis,
+            "pov": pov,
+            "status": status,
+        }
+        return call_service(lambda service: service.writing_section_save(values))
+
+    @tool(name="assistant.writing.section.move")
+    def writing_section_move(
+        section_id: str,
+        expected_rank: str | None = None,
+        before_id: str | None = None,
+        after_id: str | None = None,
+        cut: bool = False,
+    ) -> dict[str, object]:
+        """Move a section between neighbors, or cut it. expected_rank is required to move.
+
+        A stale expected_rank is a conflict. Cut keeps the text and clears the rank.
+        """
+        _parse_identifier(section_id, "section_id")
+        if before_id is not None:
+            _parse_identifier(before_id, "before_id")
+        if after_id is not None:
+            _parse_identifier(after_id, "after_id")
+        if not cut and (expected_rank is None or not str(expected_rank).strip()):
+            raise ValidationError("expected_rank is required")
+        values = {
+            "section_id": section_id,
+            "expected_rank": expected_rank,
+            "before_id": before_id,
+            "after_id": after_id,
+            "cut": cut,
+        }
+        return call_service(lambda service: service.writing_section_move(values))
+
+    @tool(name="assistant.writing.restore")
+    def writing_restore(revision_id: str) -> dict[str, object]:
+        """Put a revision back. The current body is snapshotted first."""
+        _parse_identifier(revision_id, "revision_id")
+        return call_service(lambda service: service.writing_restore(revision_id))
 
     @tool(name="assistant.note.index")
     def note_index(document_type: str | None = None, limit: int = 100) -> dict[str, object]:

@@ -1,7 +1,7 @@
 # Writing greenhouse
 
 **Date:** 2026-11-25
-**Status:** Slice A (seed inbox) is implemented for review. Not deployed. Later slices are not approved to build. James accepted the six defaults on 2026-11-25 (PR #16).
+**Status:** Slice A is merged and deployed (`0043_writing_seeds`). Slice B (works, sections, snapshots, rank) is implemented for review and is not deployed. Later slices are not approved to build. James accepted the six defaults on 2026-11-25.
 **Owner:** James Dolence. The greenhouse is a private place to keep the stories, posts, and articles he does not want to lose.
 **Source:** James, 2026-11-25. He asked for a journal and writing greenhouse inside Metis, compared Scrivener, Novelcrafter, Plottr, Campfire, World Anvil, Dabble, Sudowrite, Ulysses, Drafts, and Obsidian, and picked eight capabilities for v1.
 

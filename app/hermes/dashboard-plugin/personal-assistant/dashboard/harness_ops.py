@@ -148,6 +148,83 @@ def writing_seed_archive(session, args):
     return _seed_payload(_writing(session).archive(_parse_uuid(args["seed_id"])))
 
 
+def writing_seed_promote(session, args):
+    return _writing(session).promote_seed(
+        _parse_uuid(args["seed_id"]),
+        kind=str(args.get("kind") or "work"),
+        work_id=_parse_uuid(args.get("work_id")),
+    )
+
+
+def writing_works_list(session, args):
+    return _writing(session).list_works()
+
+
+def writing_work_get(session, args):
+    return _writing(session).get_work(_parse_uuid(args["work_id"]))
+
+
+def writing_work_create(session, args):
+    return _writing(session).create_work(
+        str(args.get("title") or ""),
+        kind=str(args.get("kind") or "STORY"),
+        synopsis=args.get("synopsis"),
+        scope=args.get("scope") or "PERSONAL",
+        embed_prose=bool(args.get("embed_prose") or False),
+    )
+
+
+def writing_work_archive(session, args):
+    return _writing(session).archive_work(_parse_uuid(args["work_id"]))
+
+
+def writing_section_get(session, args):
+    return _writing(session).get_section(_parse_uuid(args["section_id"]))
+
+
+def writing_section_add(session, args):
+    return _writing(session).add_section(
+        _parse_uuid(args["work_id"]),
+        title=str(args.get("title") or ""),
+        body_markdown=str(args.get("body_markdown") or ""),
+    )
+
+
+def writing_section_save(session, args):
+    return _writing(session).save_section(
+        _parse_uuid(args["section_id"]),
+        body_markdown=args.get("body_markdown"),
+        title=args.get("title"),
+        synopsis=args.get("synopsis"),
+        pov=args.get("pov"),
+    )
+
+
+def writing_section_cut(session, args):
+    return _writing(session).cut_section(_parse_uuid(args["section_id"]))
+
+
+def writing_section_move(session, args):
+    return _writing(session).move_section(
+        _parse_uuid(args["section_id"]),
+        expected_rank=args.get("expected_rank"),
+        before_id=_parse_uuid(args.get("before_id")),
+        after_id=_parse_uuid(args.get("after_id")),
+    )
+
+
+def writing_section_snapshot(session, args):
+    return _writing(session).snapshot_section(_parse_uuid(args["section_id"]))
+
+
+def writing_revisions(session, args):
+    return _writing(session).list_revisions(_parse_uuid(args["section_id"]))
+
+
+def writing_restore(session, args):
+    return _writing(session).restore_revision(_parse_uuid(args["revision_id"]))
+
+
 def daily(session, args):
     """The Daily View (Wave 2) through the service layer: view, notes, meeting notes, promote."""
     from personal_assistant_api.daily_notes import DailyNoteService, handle
@@ -1039,6 +1116,19 @@ OPS = {
     "writing_seeds_list": writing_seeds_list,
     "writing_seed_capture": writing_seed_capture,
     "writing_seed_archive": writing_seed_archive,
+    "writing_seed_promote": writing_seed_promote,
+    "writing_works_list": writing_works_list,
+    "writing_work_get": writing_work_get,
+    "writing_work_create": writing_work_create,
+    "writing_work_archive": writing_work_archive,
+    "writing_section_get": writing_section_get,
+    "writing_section_add": writing_section_add,
+    "writing_section_save": writing_section_save,
+    "writing_section_cut": writing_section_cut,
+    "writing_section_move": writing_section_move,
+    "writing_section_snapshot": writing_section_snapshot,
+    "writing_revisions": writing_revisions,
+    "writing_restore": writing_restore,
 }
 
 REPLY_MARK = "@@harness-reply@@ "

@@ -4154,20 +4154,41 @@
   }
 
   function Writing() {
+    const [pane, setPane] = React.useState("inbox");
     const [seeds, setSeeds] = React.useState([]);
+    const [works, setWorks] = React.useState([]);
+    const [work, setWork] = React.useState(null);
+    const [section, setSection] = React.useState(null);
+    const [revisions, setRevisions] = React.useState([]);
+    const [cuts, setCuts] = React.useState([]);
     const [body, setBody] = React.useState("");
+    const [draft, setDraft] = React.useState("");
+    const [title, setTitle] = React.useState("");
+    const [kind, setKind] = React.useState("STORY");
     const [msg, setMsg] = React.useState("");
     const [err, setErr] = React.useState(false);
     const [archive, setArchive] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
     const keyRef = React.useRef("");
     function say(text, isErr) { setMsg(text); setErr(!!isErr); }
-    function load(showArchive) {
+    function loadSeeds(showArchive) {
       api("/writing/seeds" + (showArchive ? "?status=ARCHIVED" : ""))
         .then(function (d) { setSeeds(d.seeds || []); })
         .catch(function (x) { say(x.message, true); });
     }
-    React.useEffect(function () { load(archive); }, [archive]);
+    function loadWorks() {
+      api("/writing/works").then(function (d) { setWorks(d.works || []); }).catch(function (x) { say(x.message, true); });
+    }
+    function openWork(id) {
+      api("/writing/works/" + id).then(function (d) {
+        setWork(d);
+        setPane("desk");
+        setSection(null);
+        setDraft("");
+        setRevisions([]);
+      }).catch(function (x) { say(x.message, true); });
+    }
+    React.useEffect(function () { loadSeeds(archive); loadWorks(); }, [archive]);
     function capture(e) {
       e.preventDefault();
       var text = body.trim();
@@ -4180,35 +4201,137 @@
           keyRef.current = "";
           setBody("");
           say(d.duplicate ? "Already saved." : "Seed saved.");
-          load(archive);
+          loadSeeds(archive);
         })
         .catch(function (x) { setBusy(false); say(x.message, true); });
     }
     function hide(id) {
       post("/writing/seeds/" + id + "/archive", {})
-        .then(function () { say("Archived. The seed is still stored."); load(archive); })
+        .then(function () { say("Archived. The seed is still stored."); loadSeeds(archive); })
         .catch(function (x) { say(x.message, true); });
     }
+    function promote(id) {
+      post("/writing/seeds/" + id + "/promote", { kind: "work" })
+        .then(function (d) { say("Work started."); loadSeeds(archive); loadWorks(); if (d.work) openWork(d.work.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function createWork(e) {
+      e.preventDefault();
+      if (!title.trim()) return;
+      post("/writing/works", { title: title.trim(), kind: kind })
+        .then(function (d) { setTitle(""); say("Work created."); loadWorks(); openWork(d.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function openSection(id) {
+      api("/writing/sections/" + id).then(function (d) {
+        setSection(d);
+        setDraft(d.body_markdown || "");
+        api("/writing/sections/" + id + "/revisions").then(function (r) { setRevisions(r.revisions || []); }).catch(function () {});
+      }).catch(function (x) { say(x.message, true); });
+    }
+    function saveSection() {
+      if (!section) return;
+      setBusy(true);
+      api("/writing/sections/" + section.id, { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body_markdown: draft, title: section.title || "" }) })
+        .then(function (d) { setBusy(false); setSection(d); say("Saved. The previous wording is kept."); openWork(d.work_id); openSection(d.id); })
+        .catch(function (x) { setBusy(false); say(x.message, true); });
+    }
+    function snapshot() {
+      if (!section) return;
+      post("/writing/sections/" + section.id + "/snapshot", {})
+        .then(function () { say("Snapshot stored."); openSection(section.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function cutSection(id) {
+      post("/writing/sections/" + id + "/cut", {})
+        .then(function () { say("Cut. The scene is in the archive."); setSection(null); if (work) openWork(work.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function restore(id) {
+      post("/writing/revisions/" + id + "/restore", {})
+        .then(function (d) { say("Restored."); openWork(d.work_id); openSection(d.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function addSection(e) {
+      e.preventDefault();
+      if (!work) return;
+      var name = (e.target.elements.namedItem("sectionTitle") || {}).value || "";
+      post("/writing/works/" + work.id + "/sections", { title: name })
+        .then(function (d) { e.target.reset(); openWork(work.id); openSection(d.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"]];
+    var kinds = [["STORY", "Story"], ["ARTICLE", "Article"], ["CAMPAIGN", "Campaign"], ["THREAD", "Thread"]];
     return h("div", { className: "space-y-4" },
       h("div", null,
         h("h2", { className: "text-lg font-semibold" }, "Writing"),
         h("p", { className: "text-sm text-muted-foreground mt-1" },
           "This is the greenhouse. A seed waits here until you promote it.")),
-      h("form", { onSubmit: capture, className: "flex gap-2" },
-        h("input", { className: inputCls, value: body, placeholder: "A sentence you don't want to lose",
-          onChange: function (e) { setBody(e.target.value); keyRef.current = ""; } }),
-        h("button", { className: primaryCls, type: "submit", disabled: busy }, "Capture")),
-      h("label", { className: "flex items-center gap-2 text-sm" },
-        h("input", { type: "checkbox", checked: archive, onChange: function (e) { setArchive(e.target.checked); } }),
-        "Show archive"),
+      h("div", { className: "metis-views-bar" }, chips.map(function (chip) {
+        return h("button", { key: chip[0], type: "button", className: "metis-view-chip" + (pane === chip[0] ? " active" : ""),
+          onClick: function () { setPane(chip[0]); } }, chip[1]);
+      })),
       h(Notice, { text: msg, error: err }),
-      seeds.length ? h("div", { className: "space-y-2" }, seeds.map(function (seed) {
-        return h("div", { key: seed.id, className: "rounded-md border p-3 flex items-start justify-between gap-3" },
-          h("div", null,
-            h("div", { className: "text-sm", style: { whiteSpace: "pre-wrap" } }, seed.body),
-            h("div", { className: "text-xs text-muted-foreground mt-1" }, seed.source + " · " + seed.status)),
-          archive ? null : h("button", { className: btnCls, type: "button", onClick: function () { hide(seed.id); } }, "Archive"));
-      })) : h("p", { className: "text-sm text-muted-foreground" }, archive ? "No archived seeds." : "No open seeds."));
+      pane === "inbox" ? h("div", { className: "space-y-3" },
+        h("form", { onSubmit: capture, className: "flex gap-2" },
+          h("input", { className: inputCls, value: body, placeholder: "A sentence you don't want to lose",
+            onChange: function (e) { setBody(e.target.value); keyRef.current = ""; } }),
+          h("button", { className: primaryCls, type: "submit", disabled: busy }, "Capture")),
+        h("label", { className: "flex items-center gap-2 text-sm" },
+          h("input", { type: "checkbox", checked: archive, onChange: function (e) { setArchive(e.target.checked); } }),
+          "Show archive"),
+        seeds.length ? h("div", { className: "space-y-2" }, seeds.map(function (seed) {
+          return h("div", { key: seed.id, className: "rounded-md border p-3 flex items-start justify-between gap-3" },
+            h("div", null,
+              h("div", { className: "text-sm", style: { whiteSpace: "pre-wrap" } }, seed.body),
+              h("div", { className: "text-xs text-muted-foreground mt-1" }, seed.source + " · " + seed.status)),
+            archive ? null : h("span", { className: "flex gap-2" },
+              h("button", { className: btnCls, type: "button", onClick: function () { promote(seed.id); } }, "Make a work"),
+              h("button", { className: btnCls, type: "button", onClick: function () { hide(seed.id); } }, "Archive")));
+        })) : h("p", { className: "text-sm text-muted-foreground" }, archive ? "No archived seeds." : "No open seeds.")) : null,
+      pane === "works" ? h("div", { className: "space-y-3" },
+        h("form", { onSubmit: createWork, className: "flex gap-2 flex-wrap" },
+          h("input", { className: inputCls, value: title, placeholder: "Title", onChange: function (e) { setTitle(e.target.value); } }),
+          h("select", { className: inputCls, style: { maxWidth: "10rem" }, value: kind, onChange: function (e) { setKind(e.target.value); } },
+            kinds.map(function (item) { return h("option", { key: item[0], value: item[0] }, item[1]); })),
+          h("button", { className: primaryCls, type: "submit" }, "New work")),
+        works.length ? h("div", { className: "space-y-2" }, works.map(function (item) {
+          return h("button", { key: item.id, type: "button", className: "metis-item", onClick: function () { openWork(item.id); } },
+            h("div", { className: "metis-item-title" }, item.title),
+            h("div", { className: "metis-item-sub" }, item.kind + " · " + item.status));
+        })) : h("p", { className: "text-sm text-muted-foreground" }, "No works yet.")) : null,
+      pane === "desk" ? h("div", { className: "space-y-3" },
+        work ? h("div", { className: "space-y-3" },
+          h("div", { className: "text-sm font-medium" }, work.title + " · " + work.kind),
+          h("form", { onSubmit: addSection, className: "flex gap-2" },
+            h("input", { className: inputCls, name: "sectionTitle", placeholder: work.kind === "THREAD" ? "Post" : "Section" }),
+            h("button", { className: btnCls, type: "submit" }, "Add")),
+          (work.sections || []).length ? h("div", { className: "space-y-1" }, work.sections.map(function (item) {
+            return h("button", { key: item.id, type: "button", className: "metis-item", onClick: function () { openSection(item.id); } },
+              h("div", { className: "metis-item-title" }, item.title || "Untitled"),
+              h("div", { className: "metis-item-sub" }, item.status));
+          })) : h("p", { className: "text-sm text-muted-foreground" }, "No live sections."),
+          (work.cuts || []).length ? h("div", { className: "space-y-1" },
+            h("div", { className: "text-xs text-muted-foreground" }, "Cut archive"),
+            work.cuts.map(function (item) {
+              return h("button", { key: item.id, type: "button", className: "metis-item", onClick: function () { openSection(item.id); } },
+                h("div", { className: "metis-item-title" }, item.title || "Untitled"),
+                h("div", { className: "metis-item-sub" }, "CUT"));
+            })) : null,
+          section ? h("div", { className: "space-y-2" },
+            h("textarea", { className: inputCls, rows: 12, value: draft, onChange: function (e) { setDraft(e.target.value); } }),
+            h("div", { className: "flex gap-2 flex-wrap" },
+              h("button", { className: primaryCls, type: "button", disabled: busy, onClick: saveSection }, "Save"),
+              h("button", { className: btnCls, type: "button", onClick: snapshot }, "Snapshot"),
+              h("button", { className: btnCls, type: "button", onClick: function () { cutSection(section.id); } }, "Cut")),
+            revisions.length ? h("div", { className: "space-y-1" },
+              h("div", { className: "text-xs text-muted-foreground" }, "History"),
+              revisions.map(function (rev) {
+                return h("div", { key: rev.id, className: "flex items-center justify-between gap-2 text-sm" },
+                  h("span", null, rev.reason),
+                  h("button", { className: btnCls, type: "button", onClick: function () { restore(rev.id); } }, "Restore"));
+              })) : null) : null) : h("p", { className: "text-sm text-muted-foreground" }, "Open a work from Works.")) : null);
   }
 
   function MetisPage() {

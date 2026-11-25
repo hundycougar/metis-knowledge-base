@@ -117,6 +117,13 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.calendar.propose",
         "assistant.writing.seeds",
         "assistant.writing.capture",
+        "assistant.writing.works",
+        "assistant.writing.section",
+        "assistant.writing.promote",
+        "assistant.writing.work.save",
+        "assistant.writing.section.save",
+        "assistant.writing.section.move",
+        "assistant.writing.restore",
     }
     server = build_server()
 

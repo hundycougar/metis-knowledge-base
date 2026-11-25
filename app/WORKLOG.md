@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-25 — Cursor Grok — Writing works and sections
+
+- Why: James said "keep going" after slice A deployed. Slice B only.
+- Now: Migration `0044_writing_works`. Works and ordered sections, a revision in the same transaction as a body change, cut archive, restore, and lexicographic rank that conflicts on a stale `expected_rank`. New works are PERSONAL with no engine. `THREAD` is a kind. `embed_prose` defaults false and nothing is embedded. Full MCP count 103. Focus lens 41. `assistant.writing.section` is full-token only.
+- Evidence: failing tests committed first (`bcdda7d`). `uv run python -m pytest` in `app/apps/api`: before, 4 failed, 706 passed, 11 skipped; after, 4 failed, 717 passed, 11 skipped. The same four failures remain. `node --check` on `dist/index.js` passed. Ruff is clean on `writing_service.py` and `api.py`.
+- Loose ends: do not merge or deploy. No search, bible, outline board, continuity, or AI.
+
 ## 2026-11-25 — Cursor Grok — Writing seed inbox
 
 - Why: James approved slice A only ("Start building slice A, the seed inbox").
