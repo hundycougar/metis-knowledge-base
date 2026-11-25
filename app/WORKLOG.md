@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-25 — Cursor Grok — Writing greenhouse plan
+
+- Why: James wants a journal and writing greenhouse in Metis (stories, posts, articles) and asked for a plan before any build. Eight capabilities for v1. Research-beside-draft and export stay deferred.
+- Now: `app/docs/plans/2026-11-25-writing-greenhouse.md` and an index line in `app/README.md`. Docs only. Alembic head verified as `0042_travel_scope_override`. MCP surface verified as 94 full / 39 focus-lens (`test_engagements.py`). The plan's end state is 112 / 44, in seven slices. Nothing is approved to build.
+- Evidence: read of the plan docs, `mcp_server.py`, migrations `0042` and `0019`, `llm.py`, `agent_jobs.py`, `agent_api.py`, `metis_agent_runner.py`, `embedding_worker.py`, `graph_sync.py`, and the dashboard plugin tab list. No tests run; no code changed.
+- Loose ends: do not merge, deploy, or implement. Six open questions are at the bottom of the plan. `AgentJobService.complete` always files a knowledge document, and `agent_jobs.kind` is a check constraint, so a deep writing check is a new kind with its own completion branch.
+
 ## 2026-11-23 — Cursor Grok — Runner ntfy stdin
 
 - Why: ssh joins announce()'s argv and the server shell splits it, so a title with spaces arrived as many words and a title with `$(...)` could run. The push still returned success.
