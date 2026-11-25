@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-25 — Cursor Grok — Writing greenhouse decisions
+
+- Why: James answered the six open questions on PR #16 with "Defaults are fine" (3:39 PM CT).
+- Now: The plan's Open questions section is a Decisions section. Each default is recorded as decided on 2026-11-25 with a one-line reason. Focus-lens snippets, `embed_prose` off, explicit daily seeds, no seeded worlds, PERSONAL with no engine, and kind `THREAD` are the rules the data model, tools, UI, and slices follow. Still docs only. Not approval to build.
+- Evidence: edit of `app/docs/plans/2026-11-25-writing-greenhouse.md` and the index line in `app/README.md`. No code.
+- Loose ends: do not merge, deploy, or implement.
+
 ## 2026-11-25 — Cursor Grok — Writing greenhouse plan
 
 - Why: James wants a journal and writing greenhouse in Metis (stories, posts, articles) and asked for a plan before any build. Eight capabilities for v1. Research-beside-draft and export stay deferred.

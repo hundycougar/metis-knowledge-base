@@ -1,15 +1,15 @@
 # Writing greenhouse
 
 **Date:** 2026-11-25
-**Status:** In review. Design only. Nothing in this plan is approved to build, merge, or deploy.
+**Status:** In review. James accepted the six defaults on 2026-11-25 (PR #16, 3:39 PM CT). Design only. This is not approval to build, merge, or deploy.
 **Owner:** James Dolence. The greenhouse is a private place to keep the stories, posts, and articles he does not want to lose.
 **Source:** James, 2026-11-25. He asked for a journal and writing greenhouse inside Metis, compared Scrivener, Novelcrafter, Plottr, Campfire, World Anvil, Dabble, Sudowrite, Ulysses, Drafts, and Obsidian, and picked eight capabilities for v1.
 
 This is a functional design and a build plan, in the same family as `docs/plans/2026-11-12-meer-life-systems.md` and `docs/plans/2026-11-17-engagements-and-platformhealth.md`. It says what to add, what to reuse, and what to leave alone. It is not a rewrite of the product vision, and it is not an implementation.
 
-## Decisions
+## Design readings
 
-These are the readings this plan will follow unless James changes them in review. The open questions at the end are the only items left for him.
+James locked the six owner choices on 2026-11-25. They are recorded under [Decisions](#decisions). The readings below are how the rest of the plan follows the code. They are not approval to build.
 
 1. The manuscript lives in Metis. Postgres is the only copy of the prose. Neo4j, pgvector, and S3 stay derived or backup, the same way they already are for notes (`AGENTS.md`, ADR-007).
 2. A story is not a knowledge note. Drafts, seeds, and bible entries get their own tables. They are still `entities` rows, so they get scope, `archived_at`, audit, tags, and graph edges. They are not `knowledge_documents`, so the notes search, the nightly enrichment job, and the embedding sweep do not pick them up.
@@ -18,9 +18,9 @@ These are the readings this plan will follow unless James changes them in review
 5. Order is a lexicographic rank, not `areas.sort_order`. The integer sort used by areas and About Me questions has to be renumbered, and two editors can clobber each other. Scene order uses a rank key, a unique index, and compare-and-swap.
 6. Capture is idempotent the way `CaptureService` already is. The same idempotency key returns the existing seed and does not overwrite it.
 7. Prose generation is a separate tool and a separate button. Brainstorm, summary, and consistency checks have no field that can carry a replacement scene. A check or a brainstorm never writes `body_markdown`.
-8. The page-reading focus-lens token does not receive full scene text. It gets titles, status, synopses, and short snippets. Full markdown is a full-token read. See the open question if James wants the looser rule that `assistant.knowledge.get` already uses.
-9. Scene bodies are not embedded unless that work has `embed_prose` on. Keyword search is local either way. Seeds, synopses, and bible entries can be embedded; they are short. This is an open question with that default, because embeddings call OpenAI (ADR-007).
-10. No worlds, characters, or notes are inserted by a migration. Greyford, the browser fantasy RPG, and the Pathfinder 1e campaigns are his to add. The engagements plan made the same choice for clients, because some notes hold credentials and because the system should not invent records.
+8. The page-reading focus-lens token does not receive full scene text. It gets titles, status, synopses, and short snippets. Full markdown is `assistant.writing.section`, full token only. James, 2026-11-25. `assistant.knowledge.get` still returns a full note. This plan does not change that tool.
+9. Scene bodies are not embedded unless that work has `embed_prose` on. Keyword search is local either way. Seeds, synopses, bible entries, and timeline events are embedded. James, 2026-11-25. Embeddings call OpenAI (ADR-007).
+10. No worlds, characters, or notes are inserted by a migration. The bible starts empty. James, 2026-11-25. Greyford, the browser fantasy RPG, and each Pathfinder 1e campaign are rows he creates. The engagements plan made the same choice for clients, because some notes hold credentials and because the system should not invent records.
 11. No new cron. AI runs when he asks, from the tab or from a full-token MCP call. The existing Postgres backup already covers new tables.
 
 ## What v1 includes
@@ -76,8 +76,8 @@ Do not write a Metis knowledge note of this plan until James asks. This PR does 
 
 - Postgres remains canonical. Graph edges and embeddings are derived and can be rebuilt. Provenance stays on anything imported. Source text is kept (`AGENTS.md`).
 - The greenhouse is one owner, the same owner as the rest of Metis. Browser writes use the cookie session. MCP writes use the `HERMES/<id>` actor. Both call `WritingService`.
-- Scope is `entities.scope`: `PERSONAL` or `WORK`. New works and seeds default to `PERSONAL`. `SHARED` is rejected on these tools, the same way travel and About Me tools reject it. This is not travel's `scope_override`. Nothing re-syncs a work, so nothing needs a second column to survive a sync.
-- A Life Engine is optional. `writing_works.area_id` points at `areas`, the same column knowledge documents use. When it is set, the service mirrors that engine's protected tag onto the work entity, and `area_id` wins if they drift. The manuscript still does not become a knowledge document.
+- Scope is `entities.scope`. James, 2026-11-25: a new work or seed is `PERSONAL`, and `SHARED` is rejected, the same way travel and About Me tools reject it. He sets `WORK` on a work when he wants that article filed as work. This is not travel's `scope_override`. Nothing re-syncs a work, so nothing needs a second column to survive a sync.
+- A Life Engine starts unset. James, 2026-11-25. `writing_works.area_id` points at `areas`, the same column knowledge documents use, and stays null until he picks an engine. When it is set, the service mirrors that engine's protected tag onto the work entity, and `area_id` wins if they drift. The manuscript still does not become a knowledge document.
 - Fictional characters are `writing_entries`. They are not `people` rows. A character may optionally point at a person. The person row is not copied.
 - An existing knowledge note may be linked from a world or a work. The note stays where it is. Engagements already do this with `client_knowledge`.
 - AI that proposes a filing, a mention, or a sentence waits for him. The nightly extractors that write `knowledge_items` do not run on greenhouse rows.
@@ -144,7 +144,7 @@ A migration downgrade that drops greenhouse tables destroys those rows. "Reversi
 
 ### MCP and the focus lens
 
-`_TOOL_NAMES` and `READ_ONLY_TOOL_NAMES` are in `mcp_server.py`. The read-only set is what `METIS_MCP_READONLY=1` registers, and what a token with `scope: "read-only"` may call. The comment on that set says it backs the Claude agent runner, which reads untrusted web pages. `assistant.knowledge.get` is on that set and returns a full note. Story text is treated more tightly, by decision 8.
+`_TOOL_NAMES` and `READ_ONLY_TOOL_NAMES` are in `mcp_server.py`. The read-only set is what `METIS_MCP_READONLY=1` registers, and what a token with `scope: "read-only"` may call. The comment on that set says it backs the Claude agent runner, which reads untrusted web pages. `assistant.knowledge.get` is on that set and returns a full note. Story text is treated more tightly: focus-lens tools return snippets, and full markdown stays on the full token. James, 2026-11-25.
 
 `build_server` registers every name in `_TOOL_NAMES`. A name absent from `READ_ONLY_TOOL_NAMES` is hidden from a read-only `tools/list` and refused if called. `test_engagements.py::test_engagement_mcp_tools_register_for_full_and_focus_lens_tokens` asserts `len(names) == 94` and `len(READ_ONLY_TOOL_NAMES) == 39`. Each slice that adds a tool updates those two numbers. `test_mcp_readonly_token.py` compares the registered set to the frozenset, so it follows the allowlist without a hardcoded count.
 
@@ -219,16 +219,17 @@ Neo4j is not backed up and is not required to restore a story. If the graph is e
 |---|---|---|
 | Writing tab, new seed | UUID generated once per submit, retried with that same UUID | Returns the seed, `duplicate: true`, body unchanged |
 | MCP `assistant.writing.capture` | Caller-supplied key, required | Same |
+| Daily tab, current selection | UUID generated once per submit. `source` is `DAILY`. `source_document_id` is that day's note | Same |
 | Daily note line that starts with `seed:` | `daily:{document_id}:{sha256 of the normalized line}` | Same. Editing the line creates a new seed. The old seed stays |
 | Existing inbox item, explicit "save as seed" | `inbox:{source_item_id}` | Same. Inbox status is left for triage |
 
-The daily collector is a string prefix match on the Notes section. It runs when that daily note is saved, and from a "collect seeds" control. It does not call a model, and it does not scan notes that lack the prefix. MCP and the tab are the other two ways in. A seed is not an `inbox_items` row.
+The `seed:` collector is a string prefix match on the Notes section. It runs when that daily note is saved. It does not call a model, and it does not scan lines without the prefix. The Daily tab's selection control is a separate capture, with its own idempotency key, and it does not require the prefix. MCP and the Writing tab are the other ways in. A seed is not an `inbox_items` row. James, 2026-11-25.
 
 ## Data model
 
 All of these are additive. Child prose tables reference `entities(id) ON DELETE RESTRICT`. `entity_type` needs no new check constraint. Values used: `WRITING_SEED`, `WRITING_WORK`, `WRITING_SECTION`, `WRITING_WORLD`, `WRITING_ENTRY`, `WRITING_EVENT`.
 
-Scope lives on `entities`. A section's entity is created with the work's scope. Changing a work's scope updates its sections' `entities.scope` in the same transaction. A section cannot be filed `WORK` under a `PERSONAL` work.
+Scope lives on `entities`. Create sets `PERSONAL`. `WritingService` rejects `SHARED`. A section's entity is created with the work's scope. Changing a work's scope updates its sections' `entities.scope` in the same transaction. A section cannot be filed `WORK` under a `PERSONAL` work. `area_id` is null until he sets an engine.
 
 ```text
 entities
@@ -262,7 +263,7 @@ Promoting a seed sets `PROMOTED` and the target ids. The seed body stays. Promot
 
 Work: `title`, `kind` (`STORY`, `ARTICLE`, `CAMPAIGN`, `THREAD`), `status` (`SEED`, `PLANNING`, `DRAFTING`, `REVISING`, `PARKED`, `DONE`), `synopsis`, nullable `world_id` (FK added in 0046), nullable `project_id` FK `projects` `ON DELETE SET NULL`, nullable `area_id` FK `areas` `ON DELETE SET NULL`, `embed_prose BOOLEAN NOT NULL DEFAULT FALSE`.
 
-A campaign can point at an existing project. The project is not copied. A thread's sections are the posts, in rank order. An article's sections are the headings. A story's or a campaign's sections are the scenes. One table.
+A campaign can point at an existing project. The project is not copied. Kind `THREAD` is an X thread: its sections are the posts, in rank order, with the same snapshot, cut archive, and outline as a scene. An article's sections are the headings. A story's or a campaign's sections are the scenes. One table. James, 2026-11-25.
 
 Section: `work_id` FK `ON DELETE RESTRICT`, nullable `parent_section_id` (one level is enough for v1; a parent must belong to the same work), `title`, `synopsis`, `pov` (free text until a character exists), `status` (`IDEA`, `SKETCHED`, `DRAFTED`, `REVISED`, `CUT`), `rank`, `body_markdown`, `body_hash`, `cut_at`. `0046` adds nullable `pov_entry_id`.
 
@@ -292,7 +293,7 @@ Search is `fuse_rrf` over lexical `ts_rank` and, when vectors exist, cosine dist
 
 `writing_document_links`: `entity_id` (a work, world, or entry), `document_id` FK `knowledge_documents` `ON DELETE CASCADE` on the link only. The knowledge document is not deleted with the link, and its body is not copied. Unique pair. This is the engagements "link a note, do not copy it" rule.
 
-No seed data. Greyford would be a `NOVEL` world, the browser fantasy RPG a `GAME` world, and each Pathfinder 1e campaign a `CAMPAIGN` world, when he creates them.
+`0046` inserts nothing. The bible view opens on New world. When he adds them, Greyford is a `NOVEL` world, the browser fantasy RPG is a `GAME` world, and each Pathfinder 1e campaign is its own `CAMPAIGN` world. James, 2026-11-25.
 
 ### Continuity (0047)
 
@@ -437,7 +438,15 @@ Inside the tab, a chip row (`.metis-view-chip`):
 | Search | One query, chips for seeds, scenes, lore, drafts. Snippets open the Desk. | C |
 | Archive | Archived seeds, archived works, cut scenes. Restore a cut scene. | B, extended in E |
 
-Empty Inbox copy can say that this is the greenhouse, and that a seed waits until he promotes it. The tab label stays the plain noun **Writing**, next to Planning, Travel, and Knowledge.
+The empty Inbox says that this is the greenhouse, and that a seed waits until he promotes it. The tab label stays the plain noun **Writing**, next to Planning, Travel, and Knowledge.
+
+Creating a work sets scope to Personal and leaves the Life Engine empty. The kind control is Story, Article, Campaign, or Thread. `SHARED` is not offered. `embed_prose` is off, and the control says that turning it on sends that work's scene text to OpenAI.
+
+The Daily tab gains a control that saves the current selection as a seed. Saving a daily note collects Notes lines that start with `seed:`. Both are string matches. Neither calls a model. MCP capture still requires an idempotency key. Slice A includes this control.
+
+The bible opens empty, with New world. `0046` inserts no worlds, characters, or lore.
+
+Focus-lens tools return the same snippets the Search view shows. The Desk loads full markdown through the session, which is the full-token path. `assistant.writing.section` is how Hermes reads a scene, and it is not on the focus lens.
 
 The Desk save button sends the idempotency of the editor: the `body_hash` it loaded, or `expected_rank` if he also reordered. A conflict reloads the section and tells him the board changed. It does not silently overwrite.
 
@@ -511,9 +520,9 @@ Effort is for a focused change with tests, the same scale as the Meer plan. It i
 
 | Slice | Ships | Depends on | Effort |
 |---|---|---|---|
-| **A. Seed inbox** | `0043`. Capture from the tab, from `seed:` lines on daily-note save, from an explicit inbox action, and from MCP. Idempotent key. Soft archive. Inbox view. Tab appears. | — | **M** |
-| **B. Works, sections, snapshots** | `0044`. Works and ordered sections, save with a revision in the same transaction, cut archive, restore, conflict on a lost rank. Works and Desk views. | A, so a seed can be promoted | **L** |
-| **C. Search** | `0045`. Local chunks and keyword search. Vectors only for the kinds in decision 9. Search view. | A and B | **M** |
+| **A. Seed inbox** | `0043`. Capture from the Writing tab, from the Daily tab selection, from `seed:` lines on daily-note save, from an explicit inbox action, and from MCP. Idempotent key. Soft archive. Inbox view. Tab appears. | — | **M** |
+| **B. Works, sections, snapshots** | `0044`. Works of kind `STORY`, `ARTICLE`, `CAMPAIGN`, or `THREAD`, created `PERSONAL` with no engine. Ordered sections, save with a revision in the same transaction, cut archive, restore, conflict on a lost rank. `SHARED` is rejected. Works and Desk views. | A, so a seed can be promoted | **L** |
+| **C. Search** | `0045`. Local chunks and keyword search. Vectors for seeds, synopses, entries, and events. Section bodies only when `embed_prose` is true. Search view. | A and B | **M** |
 | **D. Story bible** | `0046`. Worlds, characters, places, lore, aliases, optional person link, optional knowledge-note link. No inserted worlds. Bible view. | B, for `world_id` on a work. Worlds themselves do not need sections | **M** |
 | **E. Outline board** | Cards, move earlier and later, cut from the board. No migration. | B | **M** |
 | **F. Continuity** | `0047`. Mention index, confirm and dismiss, explicit edges through `RelationshipService`, timeline ranks. Timeline view. | B and D | **L** |
@@ -523,9 +532,9 @@ C and D can be built in either order after B. E can follow B without waiting for
 
 ### Slice success criteria
 
-**A.** A test captures a seed, captures it again with the same key, and sees one row and `duplicate: true` with the original body. A second test archives it and shows that `GET` open seeds omits it while the row and the audit event remain. A third test runs the daily collector twice on the same `seed:` line and gets one seed, and shows that a line without the prefix is ignored. `len(_TOOL_NAMES) == 96` and `len(READ_ONLY_TOOL_NAMES) == 40`. The migration upgrade and downgrade are what `0043` says they are, asserted by reading the file the way `test_sunday_review.py` asserts `0040`.
+**A.** A test captures a seed, captures it again with the same key, and sees one row and `duplicate: true` with the original body. A second test archives it and shows that `GET` open seeds omits it while the row and the audit event remain. A third test runs the daily collector twice on the same `seed:` line and gets one seed, and shows that a line without the prefix is ignored. A Daily-tab selection capture is a separate seed with `source` `DAILY` and that note's id. `len(_TOOL_NAMES) == 96` and `len(READ_ONLY_TOOL_NAMES) == 40`. The migration upgrade and downgrade are what `0043` says they are, asserted by reading the file the way `test_sunday_review.py` asserts `0040`.
 
-**B.** A test saves a section twice with the same body and gets one revision. A test saves a new body and finds the previous body in `writing_revisions` and the new body on the section. A test cuts a scene, finds it gone from the live rank order and present in the archive with its text. A test restores that revision and finds a `BEFORE_RESTORE` snapshot of the pre-restore body. A test issues two moves with the same `expected_rank` and gets one success and one conflict, with the loser's body untouched. No test calls `KnowledgeService.update_document` for a section. Tool counts 103 and 41. `assistant.writing.section` is absent from `READ_ONLY_TOOL_NAMES`.
+**B.** A test creates a work with no scope and no engine and gets `PERSONAL`, a null `area_id`, and `embed_prose` false. Kind `THREAD` is accepted. `SHARED` is rejected. A test saves a section twice with the same body and gets one revision. A test saves a new body and finds the previous body in `writing_revisions` and the new body on the section. A test cuts a scene, finds it gone from the live rank order and present in the archive with its text. A test restores that revision and finds a `BEFORE_RESTORE` snapshot of the pre-restore body. A test issues two moves with the same `expected_rank` and gets one success and one conflict, with the loser's body untouched. No test calls `KnowledgeService.update_document` for a section. Tool counts 103 and 41. `assistant.writing.section` is absent from `READ_ONLY_TOOL_NAMES`. `assistant.writing.works` omits `body_markdown`.
 
 **C.** A test finds a seed and a scene synopsis by keyword with the embedding provider factory raising, so lexical search stands alone. A test with `embed_prose` false asserts the section body was not passed to `embed`. A test with `embed_prose` true asserts `assert_allowed` ran before `embed`. Archived rows are absent. Tool counts 104 and 42.
 
@@ -544,7 +553,7 @@ C and D can be built in either order after B. E can follow B without waiting for
 | A save overwrites prose and the only copy was the audit JSON | B | Revision insert is in the same transaction as the update. The success test reads the revision row. Code review rejects a call to `update_document` for section bodies. |
 | Two devices reorder and one order is lost | B, E, F | Unique rank index, compare-and-swap, one retry, then a conflict the UI reloads. Rebalance only past 48 characters, under an advisory lock. |
 | A retry of capture duplicates or clobbers a seed | A | Unique `idempotency_key`. Repeat returns the row and does not update `body`. |
-| Scene text is embedded by the existing sweep | C | Chunks live in `writing_chunks`. `embedding_worker.list_unembedded_documents` is not extended. `embed_prose` defaults false. The test watches `embed`. |
+| Scene text is embedded by the existing sweep | C | Chunks live in `writing_chunks`. `embedding_worker.list_unembedded_documents` is not extended. Create sets `embed_prose` false. The test watches `embed`. |
 | Fiction becomes a knowledge note and enters enrichment | all | No `knowledge_documents` row for a draft. Document-link stores an id. `writing_check` completion returns before `create_document`. The engagements lesson stands: do not copy notes. |
 | A focus-lens session reading an untrusted page pulls a manuscript | B | `assistant.writing.section` stays off `READ_ONLY_TOOL_NAMES`. Focus tools return snippets. |
 | A brainstorm call writes a scene | G | Separate tool, schema without a prose field, service rejects smuggled keys, section hash asserted. |
@@ -561,21 +570,21 @@ These are items 9 and 10. They are not in a slice. The hooks below are so a late
 
 **Export or publish.** The canonical text is `writing_sections.body_markdown` in rank order, plus the work title and synopsis. A later exporter can concatenate those rows. v1 adds no PDF route, no Markdown download, and no post to X. `assistant.knowledge.pdf` is for knowledge documents and is not pointed at sections. `embed_prose`, scope, and the revision table should be left as they are so an export can offer "current" and "this revision" without a migration.
 
-## Open questions
+## Decisions
 
-Six questions. Each has a recommended default. The rest of this plan assumes the default until James says otherwise.
+James, 2026-11-25, on PR #16, at 3:39 PM CT: "Defaults are fine." Each item below is decided.
 
-1. **Should the focus-lens agent, which reads untrusted web pages, see full scene text?** Recommended default: no. Focus-lens tools return titles, status, synopses, and short snippets. Full section markdown is `assistant.writing.section`, full token only.
+1. **Focus-lens tools return titles, status, synopses, and short snippets.** Full section markdown is `assistant.writing.section`, full token only. Reason: that token backs the agent that reads untrusted web pages, so a page cannot pull a manuscript into the model.
 
-2. **Should scene prose be sent to OpenAI for embeddings?** Recommended default: no. Keyword search always runs in Postgres. pgvector covers seeds, synopses, and bible entries. A work embeds its scene bodies only after `embed_prose` is turned on for that work.
+2. **Scene prose is not sent to OpenAI unless `embed_prose` is on for that work.** Keyword search always runs in Postgres. pgvector covers seeds, synopses, bible entries, and timeline events. Reason: embeddings leave the machine (ADR-007), and local keyword search is enough until he opts a work in.
 
-3. **How should a line in a daily note become a seed?** Recommended default: an explicit action. A control on the Daily tab, and any Notes line that starts with `seed:`, collected when that daily note is saved. The collector is a string match, not a model. MCP capture stays available and requires an idempotency key. Ordinary daily lines are left alone.
+3. **A daily note becomes a seed only by an explicit action.** The Daily tab has a control for the current selection, and any Notes line that starts with `seed:` is collected when that daily note is saved. The collector is a string match. MCP capture requires an idempotency key. Ordinary daily lines stay in the daily note. Reason: a model scan would file lines that are not stories.
 
-4. **Should the migration create Greyford, the browser RPG, and the Pathfinder campaigns?** Recommended default: insert nothing. The bible starts empty, with New world. He adds Greyford, the browser fantasy RPG, and each Pathfinder 1e campaign himself, so the system never invents canon.
+4. **Migrations insert no worlds, characters, or lore.** The bible opens empty, with New world. He adds Greyford, the browser fantasy RPG, and each Pathfinder 1e campaign himself. Reason: the system must not invent canon.
 
-5. **What scope and Life Engine should a new work get?** Recommended default: scope `PERSONAL`, engine unset until he picks one. He can mark a work article `WORK`. `SHARED` is rejected. Scope is `entities.scope`. Nothing overwrites it later.
+5. **A new work is `PERSONAL`, with no Life Engine.** He sets `WORK` when the work is a work article. `SHARED` is rejected. Scope is `entities.scope`, and nothing overwrites it later. Reason: there is no re-sync to guess against, so the value on the entity is the value that stays.
 
-6. **Is an X thread a different object from a story?** Recommended default: no. It is a work of kind `THREAD`. Each post is a section in rank order, with the same snapshot, cut archive, and outline as a scene.
+6. **An X thread is a work of kind `THREAD`.** Each post is a section in rank order, with the same snapshot, cut archive, and outline as a scene. Reason: one section table already covers order and revisions, so a thread does not need a second object.
 
 ## Conventions for implementation
 
