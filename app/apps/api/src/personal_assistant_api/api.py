@@ -55,6 +55,7 @@ from personal_assistant_api.planning_service import PlanningRepository, Planning
 from personal_assistant_api.priority import PlanningContext, PriorityValidationError
 from personal_assistant_api.retrieval_service import RetrievalService
 from personal_assistant_api.sunday_review import SundayReviewService
+from personal_assistant_api.writing_service import WritingService
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_authenticated_session)])
 
@@ -395,6 +396,15 @@ class CreateMemImportRequest(BaseModel):
     scope: Scope = Scope.PERSONAL
 
 
+class WritingSeedRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=20_000)
+    idempotency_key: str = Field(min_length=1, max_length=300)
+    source: Literal["UI", "MCP", "DAILY", "INBOX"] = "UI"
+    scope: Literal["PERSONAL", "WORK", "SHARED"] = "PERSONAL"
+    source_document_id: UUID | None = None
+    source_item_id: UUID | None = None
+
+
 class PriorityRecommendationRequest(BaseModel):
     now: datetime
     available_minutes: int = Field(ge=1, le=1_440)
@@ -672,6 +682,66 @@ def _planning(service: CoreService) -> PlanningBoardService:
 
 def _engagements(service: CoreService) -> EngagementsService:
     return EngagementsService(service.repository, actor=service.actor)
+
+
+def _writing(service: CoreService) -> WritingService:
+    return WritingService(service.repository, actor=service.actor)
+
+
+@router.get("/writing/seeds", tags=["writing"])
+def list_writing_seeds(
+    status_filter: str | None = Query(default=None, alias="status"),
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Open seeds, or the archive when status is ARCHIVED. Bodies are complete."""
+    try:
+        return _writing(service).list_seeds(status_filter)
+    except ValidationError as error:
+        raise _translate_error(error) from error
+
+
+@router.post("/writing/seeds", tags=["writing"])
+def capture_writing_seed(
+    request: WritingSeedRequest,
+    response: Response,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Store a seed. The same idempotency key returns the original body."""
+    try:
+        result = _writing(service).capture(
+            request.body,
+            idempotency_key=request.idempotency_key,
+            source=request.source,
+            scope=request.scope,
+            source_document_id=request.source_document_id,
+            source_item_id=request.source_item_id,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+    response.status_code = (
+        status.HTTP_200_OK if result.get("duplicate") else status.HTTP_201_CREATED
+    )
+    return result
+
+
+@router.delete("/writing/seeds/{seed_id}", tags=["writing"])
+def delete_writing_seed(seed_id: UUID) -> None:
+    """Seeds are archived. This route refuses a hard delete."""
+    raise HTTPException(
+        status.HTTP_405_METHOD_NOT_ALLOWED,
+        f"Seed {seed_id} is archived, not deleted",
+    )
+
+
+@router.post("/writing/seeds/{seed_id}/archive", tags=["writing"])
+def archive_writing_seed(
+    seed_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    """Hide a seed. The row and its audit event stay."""
+    try:
+        return _writing(service).archive(seed_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
 
 
 def _sunday(service: CoreService) -> SundayReviewService:

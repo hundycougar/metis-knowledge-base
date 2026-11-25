@@ -490,8 +490,8 @@ def test_engagement_mcp_tools_register_for_full_and_focus_lens_tokens(
 
     names = declared_tool_names()
     assert _READS | _WRITES <= names
-    assert len(names) == 94
-    assert len(READ_ONLY_TOOL_NAMES) == 39
+    assert len(names) == 96
+    assert len(READ_ONLY_TOOL_NAMES) == 40
     assert _READS <= READ_ONLY_TOOL_NAMES
     assert _WRITES.isdisjoint(READ_ONLY_TOOL_NAMES)
 

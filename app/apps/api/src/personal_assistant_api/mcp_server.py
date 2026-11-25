@@ -49,6 +49,7 @@ from personal_assistant_api.exercise_service import ExerciseService
 from personal_assistant_api.travel_service import TravelService
 from personal_assistant_api.triage_service import TriageRepository, TriageService
 from personal_assistant_api.trip_assistant import TripAssistant, metro_for_text
+from personal_assistant_api.writing_service import WritingService
 
 _TOOL_NAMES = {
     "assistant.about.list",
@@ -145,6 +146,8 @@ _TOOL_NAMES = {
     "assistant.sunday.triage.decide",
     "assistant.sunday.friction",
     "assistant.calendar.propose",
+    "assistant.writing.seeds",
+    "assistant.writing.capture",
 }
 _MAX_RESULT_LIMIT = 100
 RETRIEVE_MIN_EDGE_CONFIDENCE = 0.7
@@ -191,6 +194,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.calendar.propose",
         "assistant.knowledge.items",
         "assistant.person.dossier",
+        "assistant.writing.seeds",
     }
 )
 
@@ -767,6 +771,31 @@ class ApplicationMcpToolService:
 
     def _engagements(self) -> EngagementsService:
         return EngagementsService(self.core_service.repository, actor=self.core_service.actor)
+
+    def _writing(self) -> WritingService:
+        return WritingService(self.core_service.repository, actor=self.core_service.actor)
+
+    def writing_seeds(self, status: str | None, snippet: bool) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._writing().list_seeds(status, snippet=snippet)),
+        )
+
+    def writing_capture(self, values: dict[str, object]) -> dict[str, object]:
+        scope = values.get("scope")
+        return cast(
+            dict[str, object],
+            _json_safe(
+                self._writing().capture(
+                    str(values["body"]),
+                    idempotency_key=str(values["idempotency_key"]),
+                    source=str(values.get("source") or "MCP"),
+                    scope=None if scope is None else str(scope),
+                    source_document_id=cast(str | None, values.get("source_document_id")),
+                    source_item_id=cast(str | None, values.get("source_item_id")),
+                )
+            ),
+        )
 
     def engagements_list(self, status: str | None) -> dict[str, object]:
         return cast(
@@ -3339,6 +3368,40 @@ def build_server(
         If the calendar has not synced, blocks is empty rather than an invented free week.
         """
         return call_service(lambda service: service.calendar_propose())
+
+    @tool(name="assistant.writing.seeds")
+    def writing_seeds(status: str | None = None) -> dict[str, object]:
+        """List writing seeds. Read-only.
+
+        Bodies are truncated. This does not return a full manuscript and it does
+        not call a model. status is OPEN, PROMOTED, or ARCHIVED. Omit it for open seeds.
+        """
+        if status is not None:
+            _validate_text(status, "status", maximum_length=20)
+        return call_service(lambda service: service.writing_seeds(status, True))
+
+    @tool(name="assistant.writing.capture")
+    def writing_capture(
+        body: str,
+        idempotency_key: str,
+        scope: str = "PERSONAL",
+    ) -> dict[str, object]:
+        """Store one writing seed. idempotency_key is required.
+
+        The same key returns the original body and does not overwrite it.
+        scope is PERSONAL or WORK. SHARED is rejected. This does not write prose
+        and it does not file the seed as a knowledge note.
+        """
+        _validate_text(body, "body", maximum_length=20_000)
+        _validate_text(idempotency_key, "idempotency_key", maximum_length=300)
+        _validate_text(scope, "scope", maximum_length=20)
+        values = {
+            "body": body,
+            "idempotency_key": idempotency_key,
+            "source": "MCP",
+            "scope": scope,
+        }
+        return call_service(lambda service: service.writing_capture(values))
 
     @tool(name="assistant.note.index")
     def note_index(document_type: str | None = None, limit: int = 100) -> dict[str, object]:

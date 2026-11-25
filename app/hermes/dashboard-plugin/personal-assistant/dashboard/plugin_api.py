@@ -1283,6 +1283,25 @@ def _optional_uuid(body: dict, key: str) -> dict:
     return payload
 
 
+@router.get("/writing/seeds")
+def writing_seeds(status: str = "") -> dict[str, object]:
+    """Open seeds, or archived seeds when status is ARCHIVED."""
+    args: dict[str, object] = {}
+    if status.strip():
+        args["status"] = status.strip()
+    return _run_op("writing_seeds_list", args)
+
+
+@router.post("/writing/seeds")
+def writing_seed_create(body: dict) -> dict[str, object]:
+    return _run_op("writing_seed_capture", body)
+
+
+@router.post("/writing/seeds/{seed_id}/archive")
+def writing_seed_archive(seed_id: str) -> dict[str, object]:
+    return _run_op("writing_seed_archive", {"seed_id": _require_uuid(seed_id, "seed_id")})
+
+
 @router.get("/engagements")
 def engagements(status: str = "") -> dict[str, object]:
     """Career clients. Reads go through the service, same as the Planning tab."""

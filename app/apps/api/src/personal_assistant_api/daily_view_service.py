@@ -259,6 +259,11 @@ class DailyViewService:
             self.knowledge.update_document(
                 cast(UUID, record["id"]), {"content_markdown": markdown}, reason="daily notes"
             )
+        from personal_assistant_api.writing_service import WritingService
+
+        WritingService(self.knowledge.repository, actor=self.knowledge.actor).collect_notes(
+            cast(UUID, record["id"]), notes
+        )
         return {"date": day.isoformat(), "saved": True}
 
     def append_note(self, day: date, line: str) -> dict[str, object]:

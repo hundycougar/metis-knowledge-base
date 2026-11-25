@@ -189,12 +189,22 @@ class DailyNoteService:
                 UUID(str(document["id"])), {"daily_date": day.isoformat()}
             )
             self.knowledge.set_entity_tags(UUID(str(document["id"])), ["daily-view"])
+            self._collect_seeds(document["id"], markdown)
             return {"id": document["id"], "date": day.isoformat(), "created": True}
         if str(existing["content_markdown"]) != markdown:
             self.knowledge.update_document(
                 UUID(str(existing["id"])), {"content_markdown": markdown}, reason="daily view"
             )
+        self._collect_seeds(existing["id"], markdown)
         return {"id": existing["id"], "date": day.isoformat(), "created": False}
+
+    def _collect_seeds(self, document_id: object, markdown: str) -> None:
+        """Pull ``seed:`` lines out of a legacy daily note. v2 notes collect in ``set_notes``."""
+        from personal_assistant_api.writing_service import WritingService, notes_section
+
+        WritingService(self.knowledge.repository, actor=self.knowledge.actor).collect_notes(
+            UUID(str(document_id)), notes_section(markdown)
+        )
 
     def append_notes(self, day: date, line: str) -> dict[str, object]:
         existing = self._find(day)

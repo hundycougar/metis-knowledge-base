@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-25 — Cursor Grok — Writing seed inbox
+
+- Why: James approved slice A only ("Start building slice A, the seed inbox").
+- Now: Migration `0043_writing_seeds`. Idempotent capture from the Writing tab, the Daily tab selection, `seed:` lines on daily-note save, an inbox button, and `assistant.writing.capture`. Soft archive. Focus-lens `assistant.writing.seeds` returns a truncated body. Full tool count 96. Focus lens 40. No promote, no works, no embeddings.
+- Evidence: failing tests committed first (`19496ff`). `uv run python -m pytest` in `app/apps/api`: before, 4 failed, 693 passed, 11 skipped; after, 4 failed, 706 passed, 11 skipped. The same four failures remain. `node --check` on `dist/index.js` passed. Ruff is clean on the new module and `api.py`. `mcp_server.py` still has its pre-existing import-order finding.
+- Loose ends: do not merge or deploy. Later slices are not approved. A race on the same new idempotency key can return 409; the retry then finds the row. An inbox item with no `source_item_id` uses key `inbox-item:{id}`.
+
 ## 2026-11-25 — Cursor Grok — Writing greenhouse decisions
 
 - Why: James answered the six open questions on PR #16 with "Defaults are fine" (3:39 PM CT).
