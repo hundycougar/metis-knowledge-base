@@ -4169,6 +4169,8 @@
     const [err, setErr] = React.useState(false);
     const [archive, setArchive] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
+    const [query, setQuery] = React.useState("");
+    const [hits, setHits] = React.useState([]);
     const keyRef = React.useRef("");
     function say(text, isErr) { setMsg(text); setErr(!!isErr); }
     function loadSeeds(showArchive) {
@@ -4261,7 +4263,15 @@
         .then(function (d) { e.target.reset(); openWork(work.id); openSection(d.id); })
         .catch(function (x) { say(x.message, true); });
     }
-    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"]];
+    function runSearch(e) {
+      e.preventDefault();
+      var needle = query.trim();
+      if (!needle) return;
+      api("/writing/search?q=" + encodeURIComponent(needle))
+        .then(function (d) { setHits(d.results || []); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"], ["search", "Search"]];
     var kinds = [["STORY", "Story"], ["ARTICLE", "Article"], ["CAMPAIGN", "Campaign"], ["THREAD", "Thread"]];
     return h("div", { className: "space-y-4" },
       h("div", null,
@@ -4301,6 +4311,17 @@
             h("div", { className: "metis-item-title" }, item.title),
             h("div", { className: "metis-item-sub" }, item.kind + " · " + item.status));
         })) : h("p", { className: "text-sm text-muted-foreground" }, "No works yet.")) : null,
+      pane === "search" ? h("div", { className: "space-y-3" },
+        h("p", { className: "text-sm text-muted-foreground" }, "Search the greenhouse"),
+        h("form", { onSubmit: runSearch, className: "flex gap-2" },
+          h("input", { className: inputCls, value: query, placeholder: "A word from a seed, a synopsis, or a scene",
+            onChange: function (e) { setQuery(e.target.value); } }),
+          h("button", { className: primaryCls, type: "submit" }, "Search")),
+        hits.length ? h("div", { className: "space-y-2" }, hits.map(function (hit, index) {
+          return h("div", { key: String(hit.owner_id) + "-" + index, className: "rounded-md border p-3" },
+            h("div", { className: "text-xs text-muted-foreground" }, hit.kind + (hit.status ? " · " + hit.status : "")),
+            h("div", { className: "text-sm mt-1" }, hit.snippet));
+        })) : h("p", { className: "text-sm text-muted-foreground" }, "No matches.")) : null,
       pane === "desk" ? h("div", { className: "space-y-3" },
         work ? h("div", { className: "space-y-3" },
           h("div", { className: "text-sm font-medium" }, work.title + " · " + work.kind),

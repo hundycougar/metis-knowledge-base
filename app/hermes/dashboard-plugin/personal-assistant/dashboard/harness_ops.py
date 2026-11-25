@@ -225,6 +225,19 @@ def writing_restore(session, args):
     return _writing(session).restore_revision(_parse_uuid(args["revision_id"]))
 
 
+def writing_search(session, args):
+    result = _writing(session).search(
+        str(args.get("q") or ""),
+        scope=args.get("scope") or None,
+        kinds=args.get("kinds") or None,
+    )
+    hits = []
+    for hit in result["results"]:
+        owner = hit.get("owner_id")
+        hits.append({**hit, "owner_id": str(owner) if isinstance(owner, UUID) else owner})
+    return {"results": hits}
+
+
 def daily(session, args):
     """The Daily View (Wave 2) through the service layer: view, notes, meeting notes, promote."""
     from personal_assistant_api.daily_notes import DailyNoteService, handle
@@ -1129,6 +1142,7 @@ OPS = {
     "writing_section_snapshot": writing_section_snapshot,
     "writing_revisions": writing_revisions,
     "writing_restore": writing_restore,
+    "writing_search": writing_search,
 }
 
 REPLY_MARK = "@@harness-reply@@ "

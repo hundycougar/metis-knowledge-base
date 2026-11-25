@@ -285,8 +285,8 @@ def test_writing_work_tools_register_for_full_and_focus_lens_tokens() -> None:
     assert _READS <= READ_ONLY_TOOL_NAMES
     assert _WRITES.isdisjoint(READ_ONLY_TOOL_NAMES)
     assert "assistant.writing.section" not in READ_ONLY_TOOL_NAMES
-    assert len(names) == 103
-    assert len(READ_ONLY_TOOL_NAMES) == 41
+    assert len(names) == 104
+    assert len(READ_ONLY_TOOL_NAMES) == 42
     full = {tool.name for tool in asyncio.run(build_server().list_tools())}
     assert _READS | _WRITES <= full
     readonly = {tool.name for tool in asyncio.run(build_server(read_only=True).list_tools())}

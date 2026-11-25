@@ -1283,6 +1283,15 @@ def _optional_uuid(body: dict, key: str) -> dict:
     return payload
 
 
+@router.get("/writing/search")
+def writing_search(q: str = "", scope: str = "") -> dict[str, object]:
+    """Keyword snippets across seeds, works, sections, and cut scenes."""
+    args: dict[str, object] = {"q": q}
+    if scope.strip():
+        args["scope"] = scope.strip()
+    return _run_op("writing_search", args)
+
+
 @router.get("/writing/seeds")
 def writing_seeds(status: str = "") -> dict[str, object]:
     """Open seeds, or archived seeds when status is ARCHIVED."""

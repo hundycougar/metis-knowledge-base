@@ -800,6 +800,21 @@ def promote_writing_seed(
         raise _translate_error(error) from error
 
 
+@router.get("/writing/search", tags=["writing"])
+def search_writing(
+    q: str = Query(min_length=1, max_length=500),
+    scope: str | None = None,
+    kinds: str | None = None,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Keyword snippets. Full section text stays on the section route."""
+    parsed = [part.strip() for part in kinds.split(",") if part.strip()] if kinds else None
+    try:
+        return _writing(service).search(q, kinds=parsed, scope=scope)
+    except ValidationError as error:
+        raise _translate_error(error) from error
+
+
 @router.get("/writing/works", tags=["writing"])
 def list_writing_works(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
     return _writing(service).list_works()

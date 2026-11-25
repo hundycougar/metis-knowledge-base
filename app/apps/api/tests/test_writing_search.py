@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 from personal_assistant_api.api import get_core_service
@@ -21,8 +20,12 @@ from personal_assistant_api.embeddings import (
     ProviderPolicy,
 )
 from personal_assistant_api.main import app
-from personal_assistant_api.mcp_server import READ_ONLY_TOOL_NAMES, build_server, declared_tool_names
-from personal_assistant_api.writing_service import WritingService
+from personal_assistant_api.mcp_server import (
+    READ_ONLY_TOOL_NAMES,
+    build_server,
+    declared_tool_names,
+)
+from personal_assistant_api.writing_service import WritingService, writing_chunks
 from tests.test_core_service import RecordingRepository
 
 MIGRATION = (
@@ -116,11 +119,18 @@ def test_keyword_search_stands_alone_when_the_embedder_raises() -> None:
     service, _repository = _service(_RaisingEmbedder())
     service.capture("a dragon in the well", idempotency_key="s", source="UI")
     work = service.create_work("Greyford", kind="STORY", synopsis="overlooked")
-    service.add_section(work["id"], title="Harbor", synopsis="moonlit harbor", body_markdown="secret")
+    service.add_section(
+        work["id"], title="Harbor", synopsis="moonlit harbor", body_markdown="secret"
+    )
     seeds = service.search("dragon")
-    assert any(hit["kind"] == "seed" and "dragon" in hit["snippet"].lower() for hit in seeds["results"])
+    assert any(
+        hit["kind"] == "seed" and "dragon" in hit["snippet"].lower() for hit in seeds["results"]
+    )
     scenes = service.search("moonlit")
-    assert any(hit["kind"] == "section" and "moonlit" in hit["snippet"].lower() for hit in scenes["results"])
+    assert any(
+        hit["kind"] == "section" and "moonlit" in hit["snippet"].lower()
+        for hit in scenes["results"]
+    )
     assert all(len(hit["snippet"]) <= 320 for hit in seeds["results"] + scenes["results"])
 
 
@@ -164,7 +174,9 @@ def test_archived_rows_are_absent_and_cut_scenes_remain() -> None:
 
 def test_search_respects_scope_and_does_not_write_knowledge_documents() -> None:
     service, repository = _service()
-    personal = service.create_work("Home", kind="STORY", synopsis="personal lantern", scope=Scope.PERSONAL)
+    personal = service.create_work(
+        "Home", kind="STORY", synopsis="personal lantern", scope=Scope.PERSONAL
+    )
     service.create_work("Office", kind="ARTICLE", synopsis="work lantern", scope=Scope.WORK)
     hits = service.search("lantern", scope="PERSONAL")
     assert len(hits["results"]) == 1
@@ -194,6 +206,20 @@ def test_search_route_and_focus_lens_tool() -> None:
     assert len(READ_ONLY_TOOL_NAMES) == 41 + 1
     readonly = {tool.name for tool in asyncio.run(build_server(read_only=True).list_tools())}
     assert "assistant.writing.search" in readonly
+
+
+def test_refresh_chunks_is_local_and_does_not_call_the_embedder() -> None:
+    spy = _Embedder()
+    service, repository = _service(spy)
+    seed = service.capture("old lantern seed", idempotency_key="old", source="UI")
+    repository.delete_matching(
+        writing_chunks, {"owner_entity_id": seed["id"], "owner_kind": "SEED"}
+    )
+    assert service.search("lantern")["results"] == []
+    service.refresh_chunks()
+    assert spy.calls == []
+    found = service.search("lantern")
+    assert any("lantern" in hit["snippet"] for hit in found["results"])
 
 
 def test_embedding_worker_does_not_sweep_writing_chunks() -> None:
