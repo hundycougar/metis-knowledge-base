@@ -156,6 +156,8 @@ _TOOL_NAMES = {
     "assistant.writing.section.move",
     "assistant.writing.restore",
     "assistant.writing.search",
+    "assistant.writing.bible",
+    "assistant.writing.bible.save",
 }
 _MAX_RESULT_LIMIT = 100
 RETRIEVE_MIN_EDGE_CONFIDENCE = 0.7
@@ -205,6 +207,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.writing.seeds",
         "assistant.writing.works",
         "assistant.writing.search",
+        "assistant.writing.bible",
     }
 )
 
@@ -880,6 +883,47 @@ class ApplicationMcpToolService:
         return cast(
             dict[str, object],
             _json_safe(self._writing().search(query, scope=scope, limit=limit)),
+        )
+
+    def writing_bible(self, world_id: str | None) -> dict[str, object]:
+        return cast(dict[str, object], _json_safe(self._writing().bible(world_id)))
+
+    def writing_bible_save(self, values: dict[str, object]) -> dict[str, object]:
+        service = self._writing()
+        entry_id = values.get("entry_id")
+        world_id = values.get("world_id")
+        kind = str(values.get("kind") or "")
+        if entry_id:
+            return cast(
+                dict[str, object],
+                _json_safe(service.update_entry(str(entry_id), values)),
+            )
+        if world_id and kind in {"CHARACTER", "PLACE", "LORE"}:
+            return cast(
+                dict[str, object],
+                _json_safe(
+                    service.create_entry(
+                        str(world_id),
+                        kind=kind,
+                        name=str(values.get("name") or ""),
+                        summary=cast(str | None, values.get("summary")),
+                        body_markdown=str(values.get("body_markdown") or ""),
+                        aliases=cast(list[str] | None, values.get("aliases")),
+                        person_id=cast(str | None, values.get("person_id")),
+                        scope=cast(str | None, values.get("scope")),
+                    )
+                ),
+            )
+        return cast(
+            dict[str, object],
+            _json_safe(
+                service.create_world(
+                    str(values.get("name") or ""),
+                    kind=kind or "NOVEL",
+                    summary=cast(str | None, values.get("summary")),
+                    scope=cast(str | None, values.get("scope")),
+                )
+            ),
         )
 
     def writing_capture(self, values: dict[str, object]) -> dict[str, object]:
@@ -3633,6 +3677,48 @@ def build_server(
         if isinstance(limit, bool) or not 1 <= limit <= 50:
             raise ValidationError("limit must be an integer between 1 and 50")
         return call_service(lambda service: service.writing_search(query, scope, limit))
+
+    @tool(name="assistant.writing.bible")
+    def writing_bible(world_id: str | None = None) -> dict[str, object]:
+        """Worlds and entries: name, kind, and summary. No entry body."""
+        if world_id is not None:
+            _parse_identifier(world_id, "world_id")
+        return call_service(lambda service: service.writing_bible(world_id))
+
+    @tool(name="assistant.writing.bible.save")
+    def writing_bible_save(
+        name: str,
+        kind: str | None = None,
+        summary: str | None = None,
+        body_markdown: str | None = None,
+        world_id: str | None = None,
+        entry_id: str | None = None,
+        aliases: list[str] | None = None,
+        person_id: str | None = None,
+        scope: str | None = None,
+    ) -> dict[str, object]:
+        """Create or update a world or an entry. Full token only."""
+        _validate_text(name, "name", maximum_length=300)
+        if world_id is not None:
+            _parse_identifier(world_id, "world_id")
+        if entry_id is not None:
+            _parse_identifier(entry_id, "entry_id")
+        if person_id is not None:
+            _parse_identifier(person_id, "person_id")
+        if body_markdown is not None and len(body_markdown) > 200_000:
+            raise ValidationError("body_markdown is too long")
+        values = {
+            "name": name,
+            "kind": kind,
+            "summary": summary,
+            "body_markdown": body_markdown,
+            "world_id": world_id,
+            "entry_id": entry_id,
+            "aliases": aliases,
+            "person_id": person_id,
+            "scope": scope,
+        }
+        return call_service(lambda service: service.writing_bible_save(values))
 
     @tool(name="assistant.note.index")
     def note_index(document_type: str | None = None, limit: int = 100) -> dict[str, object]:

@@ -225,6 +225,46 @@ def writing_restore(session, args):
     return _writing(session).restore_revision(_parse_uuid(args["revision_id"]))
 
 
+def writing_worlds_list(session, args):
+    return _writing(session).list_worlds()
+
+
+def writing_world_get(session, args):
+    return _writing(session).get_world(_parse_uuid(args["world_id"]))
+
+
+def writing_world_create(session, args):
+    return _writing(session).create_world(
+        str(args.get("name") or ""),
+        kind=str(args.get("kind") or "NOVEL"),
+        summary=args.get("summary"),
+        scope=args.get("scope") or "PERSONAL",
+    )
+
+
+def writing_world_archive(session, args):
+    return _writing(session).archive_world(_parse_uuid(args["world_id"]))
+
+
+def writing_entry_create(session, args):
+    return _writing(session).create_entry(
+        _parse_uuid(args["world_id"]),
+        kind=str(args.get("kind") or "CHARACTER"),
+        name=str(args.get("name") or ""),
+        summary=args.get("summary"),
+        body_markdown=str(args.get("body_markdown") or ""),
+        aliases=args.get("aliases") or None,
+        person_id=_parse_uuid(args.get("person_id")),
+        scope=args.get("scope") or None,
+    )
+
+
+def writing_document_link(session, args):
+    return _writing(session).link_document(
+        _parse_uuid(args["entity_id"]), _parse_uuid(args["document_id"])
+    )
+
+
 def writing_search(session, args):
     result = _writing(session).search(
         str(args.get("q") or ""),
@@ -1143,6 +1183,12 @@ OPS = {
     "writing_revisions": writing_revisions,
     "writing_restore": writing_restore,
     "writing_search": writing_search,
+    "writing_worlds_list": writing_worlds_list,
+    "writing_world_get": writing_world_get,
+    "writing_world_create": writing_world_create,
+    "writing_world_archive": writing_world_archive,
+    "writing_entry_create": writing_entry_create,
+    "writing_document_link": writing_document_link,
 }
 
 REPLY_MARK = "@@harness-reply@@ "

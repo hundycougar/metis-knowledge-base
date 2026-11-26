@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-26 — Cursor Grok — Story bible
+
+- Why: James said "do it" for slice D after search deployed.
+- Now: Migration `0046_writing_bible`. Empty worlds and entries, aliases, an optional person, and a link to a knowledge note that does not copy the note. New rows are PERSONAL. `SHARED` is rejected. Archive clears `name_key` and keeps the row. Entry text is a keyword chunk. `index_vectors` embeds an entry's name and summary only, and only when called. Full MCP count 106. Focus lens 43. `assistant.writing.bible` omits entry bodies. `assistant.writing.bible.save` is full-token only.
+- Evidence: failing tests committed first (`1b54f85`). `uv run python -m pytest` in `app/apps/api`: before, 4 failed, 726 passed, 11 skipped; after, 4 failed, 734 passed, 11 skipped. The same four failures remain. `node --check` on `dist/index.js` passed. Ruff is clean on `writing_service.py`, `api.py`, and `tests/test_writing_bible.py`.
+- Loose ends: do not merge or deploy. No outline board, continuity, or AI. The bible starts empty, so there is no backfill.
+
 ## 2026-11-25 — Cursor Grok — Writing search
 
 - Why: James said "Start slice C, writing search" after slice B deployed.
