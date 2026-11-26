@@ -1,7 +1,7 @@
 # Writing greenhouse
 
 **Date:** 2026-11-25
-**Status:** Slices A, B, and C are merged and deployed (`0043_writing_seeds`, `0044_writing_works`, `0045_writing_search`). Slice D (story bible, `0046_writing_bible`) is implemented for review and is not deployed. Later slices are not approved to build. James accepted the six defaults on 2026-11-25 and said "do it" for slice D the same day.
+**Status:** Slices A through D are merged and deployed (`0043_writing_seeds` through `0046_writing_bible`). Slice E (outline board) is implemented for review and is not deployed. It adds no migration. Later slices are not approved to build. James said "keep going" for slice E on 2026-11-25.
 **Owner:** James Dolence. The greenhouse is a private place to keep the stories, posts, and articles he does not want to lose.
 **Source:** James, 2026-11-25. He asked for a journal and writing greenhouse inside Metis, compared Scrivener, Novelcrafter, Plottr, Campfire, World Anvil, Dabble, Sudowrite, Ulysses, Drafts, and Obsidian, and picked eight capabilities for v1.
 
