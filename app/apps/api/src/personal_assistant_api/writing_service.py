@@ -12,6 +12,7 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql.schema import Column, Table
 
 from personal_assistant_api.core import (
@@ -25,8 +26,10 @@ from personal_assistant_api.core import (
     entities,
     inbox_items,
     metadata,
+    people,
 )
 from personal_assistant_api.embeddings import ProviderPolicy
+from personal_assistant_api.knowledge_service import knowledge_documents
 
 _SOURCES = frozenset({"UI", "MCP", "DAILY", "INBOX"})
 _STATUSES = frozenset({"OPEN", "PROMOTED", "ARCHIVED"})
@@ -60,6 +63,7 @@ writing_works = Table(
     Column("project_id", UUID_TYPE, ForeignKey("projects.id")),
     Column("area_id", UUID_TYPE, ForeignKey("areas.id")),
     Column("embed_prose", Boolean, nullable=False),
+    Column("world_id", UUID_TYPE, ForeignKey("writing_worlds.id")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
@@ -77,6 +81,7 @@ writing_sections = Table(
     Column("body_markdown", Text, nullable=False),
     Column("body_hash", Text, nullable=False),
     Column("cut_at", DateTime(timezone=True)),
+    Column("pov_entry_id", UUID_TYPE, ForeignKey("writing_entries.id")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
@@ -111,7 +116,41 @@ writing_chunk_embeddings = Table(
     Column("model", Text, primary_key=True),
     Column("embedding", Text, nullable=False),
 )
-_CHUNK_KINDS = frozenset({"SEED", "SECTION", "SYNOPSIS"})
+writing_worlds = Table(
+    "writing_worlds",
+    metadata,
+    Column("id", UUID_TYPE, ForeignKey("entities.id"), primary_key=True),
+    Column("name", Text, nullable=False),
+    Column("name_key", Text),
+    Column("kind", Text, nullable=False),
+    Column("summary", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+writing_entries = Table(
+    "writing_entries",
+    metadata,
+    Column("id", UUID_TYPE, ForeignKey("entities.id"), primary_key=True),
+    Column("world_id", UUID_TYPE, ForeignKey("writing_worlds.id"), nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("summary", Text),
+    Column("body_markdown", Text, nullable=False),
+    Column("aliases", ARRAY(Text), nullable=False),
+    Column("person_id", UUID_TYPE, ForeignKey("people.id")),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+writing_document_links = Table(
+    "writing_document_links",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("entity_id", UUID_TYPE, ForeignKey("entities.id"), nullable=False),
+    Column("document_id", UUID_TYPE, ForeignKey("knowledge_documents.id"), nullable=False),
+)
+_CHUNK_KINDS = frozenset({"SEED", "SECTION", "SYNOPSIS", "ENTRY"})
+_WORLD_KINDS = frozenset({"NOVEL", "GAME", "CAMPAIGN", "OTHER"})
+_ENTRY_KINDS = frozenset({"CHARACTER", "PLACE", "LORE"})
 _SEARCH_SNIPPET = 320
 
 _ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -421,6 +460,7 @@ class WritingService(CoreService):
         embed_prose: bool = False,
         area_id: UUID | str | None = None,
         project_id: UUID | str | None = None,
+        world_id: UUID | str | None = None,
     ) -> dict[str, object]:
         cleaned = title.strip()
         if not cleaned:
@@ -443,6 +483,7 @@ class WritingService(CoreService):
             "project_id": self._optional_uuid(project_id, "project_id"),
             "area_id": self._optional_uuid(area_id, "area_id"),
             "embed_prose": embed_prose,
+            "world_id": self._optional_world(world_id),
             "created_at": now,
             "updated_at": now,
         }
@@ -506,6 +547,8 @@ class WritingService(CoreService):
             values["project_id"] = self._optional_uuid(changes["project_id"], "project_id")  # type: ignore[arg-type]
         if "area_id" in changes:
             values["area_id"] = self._optional_uuid(changes["area_id"], "area_id")  # type: ignore[arg-type]
+        if "world_id" in changes:
+            values["world_id"] = self._optional_world(changes["world_id"])  # type: ignore[arg-type]
         if "scope" in changes and changes["scope"] is not None:
             chosen = self._scope(str(changes["scope"]))
             now = datetime.now(UTC)
@@ -950,6 +993,179 @@ class WritingService(CoreService):
             },
         )
 
+    def create_world(
+        self,
+        name: str,
+        *,
+        kind: str = "NOVEL",
+        summary: str | None = None,
+        scope: Scope | str | None = None,
+    ) -> dict[str, object]:
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValidationError("name is required")
+        if kind not in _WORLD_KINDS:
+            raise ValidationError("kind must be NOVEL, GAME, CAMPAIGN, or OTHER")
+        chosen = self._scope(scope)
+        key = cleaned.casefold()
+        for world in self.repository.list(writing_worlds, 0, 10_000):
+            if world.get("name_key") != key:
+                continue
+            entity = self.repository.get(entities, world["id"])  # type: ignore[arg-type]
+            if entity is None or entity.get("archived_at") is None:
+                raise ConflictError("A world with this name already exists")
+        now = datetime.now(UTC)
+        entity_id = self._create_entity("WRITING_WORLD", chosen)
+        row: dict[str, object] = {
+            "id": entity_id,
+            "name": cleaned,
+            "name_key": key,
+            "kind": kind,
+            "summary": summary,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.repository.insert(writing_worlds, row)
+        self._audit(entity_id, "writing_world.created", row)
+        return self._world_public(row)
+
+    def list_worlds(self) -> dict[str, object]:
+        rows = []
+        for world in self.repository.list(writing_worlds, 0, 10_000):
+            entity = self.repository.get(entities, world["id"])  # type: ignore[arg-type]
+            if entity is None or entity.get("archived_at") is not None:
+                continue
+            rows.append(self._world_public(world))
+        rows.sort(key=lambda row: str(row["name"]).casefold())
+        return {"worlds": rows}
+
+    def get_world(self, world_id: UUID | str) -> dict[str, object]:
+        world = self._require_world(world_id)
+        entries = [
+            self._entry_card(entry)
+            for entry in self._live_entries(world["id"])  # type: ignore[arg-type]
+        ]
+        return {**self._world_public(world), "entries": entries}
+
+    def archive_world(self, world_id: UUID | str) -> dict[str, object]:
+        identifier = self._required_uuid(world_id, "world_id")
+        world = self._require_world(identifier)
+        now = datetime.now(UTC)
+        self.repository.update(
+            writing_worlds, identifier, {"name_key": None, "updated_at": now}
+        )
+        self.repository.update(entities, identifier, {"archived_at": now, "updated_at": now})
+        for entry in self._live_entries(identifier):
+            self.repository.update(
+                entities, entry["id"], {"archived_at": now, "updated_at": now}  # type: ignore[arg-type]
+            )
+        updated = self._require_world_row(identifier)
+        self._audit(identifier, "writing_world.archived", self._world_public(updated), world)
+        return self._world_public(updated)
+
+    def create_entry(
+        self,
+        world_id: UUID | str,
+        *,
+        kind: str,
+        name: str,
+        summary: str | None = None,
+        body_markdown: str = "",
+        aliases: list[str] | None = None,
+        person_id: UUID | str | None = None,
+        scope: Scope | str | None = None,
+    ) -> dict[str, object]:
+        world = self._require_world(world_id)
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValidationError("name is required")
+        if kind not in _ENTRY_KINDS:
+            raise ValidationError("kind must be CHARACTER, PLACE, or LORE")
+        if scope is None:
+            chosen = self._entity_scope(world["id"])  # type: ignore[arg-type]
+        else:
+            chosen = self._scope(scope)
+        person = self._optional_person(person_id)
+        now = datetime.now(UTC)
+        entity_id = self._create_entity("WRITING_ENTRY", chosen)
+        row: dict[str, object] = {
+            "id": entity_id,
+            "world_id": world["id"],
+            "kind": kind,
+            "name": cleaned,
+            "summary": summary,
+            "body_markdown": body_markdown or "",
+            "aliases": _alias_list(aliases),
+            "person_id": person,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.repository.insert(writing_entries, row)
+        self._replace_chunk(entity_id, "ENTRY", self._entry_text(row))
+        self._audit(entity_id, "writing_entry.created", self._entry_public(row))
+        return self._entry_public(row)
+
+    def update_entry(self, entry_id: UUID | str, changes: dict[str, object]) -> dict[str, object]:
+        identifier = self._required_uuid(entry_id, "entry_id")
+        entry = self._require_entry(identifier)
+        values: dict[str, object] = {}
+        if changes.get("name"):
+            values["name"] = str(changes["name"]).strip()
+        if "summary" in changes:
+            values["summary"] = changes["summary"]
+        if "body_markdown" in changes and changes["body_markdown"] is not None:
+            values["body_markdown"] = str(changes["body_markdown"])
+        if changes.get("aliases") is not None:
+            values["aliases"] = _alias_list(cast_aliases(changes.get("aliases")))
+        if changes.get("person_id"):
+            values["person_id"] = self._optional_person(changes["person_id"])  # type: ignore[arg-type]
+        if "kind" in changes and changes["kind"] is not None:
+            kind = str(changes["kind"])
+            if kind not in _ENTRY_KINDS:
+                raise ValidationError("kind must be CHARACTER, PLACE, or LORE")
+            values["kind"] = kind
+        if values:
+            values["updated_at"] = datetime.now(UTC)
+            self.repository.update(writing_entries, identifier, values)
+        updated = self._require_entry(identifier)
+        self._replace_chunk(identifier, "ENTRY", self._entry_text(updated))
+        self._audit(identifier, "writing_entry.updated", self._entry_public(updated), entry)
+        return self._entry_public(updated)
+
+    def link_document(self, entity_id: UUID | str, document_id: UUID | str) -> dict[str, object]:
+        """Point at a knowledge note. The note's body is not copied."""
+        owner = self._required_uuid(entity_id, "entity_id")
+        document = self._required_uuid(document_id, "document_id")
+        self._require_linkable(owner)
+        note = self.repository.get(knowledge_documents, document)
+        note_entity = self.repository.get(entities, document)
+        if note is None or note_entity is None or note_entity.get("archived_at") is not None:
+            raise NotFoundError("Knowledge document not found")
+        for link in self.repository.list(writing_document_links, 0, 10_000):
+            if link.get("entity_id") == owner and link.get("document_id") == document:
+                return {"id": link["id"], "entity_id": owner, "document_id": document}
+        link_id = uuid4()
+        self.repository.insert(
+            writing_document_links,
+            {"id": link_id, "entity_id": owner, "document_id": document},
+        )
+        self._audit(owner, "writing_document.linked", {"document_id": document})
+        return {"id": link_id, "entity_id": owner, "document_id": document}
+
+    def bible(self, world_id: UUID | str | None = None) -> dict[str, object]:
+        """Names, kinds, and summaries. Entry bodies stay off this view."""
+        chosen = None if world_id is None else self._required_uuid(world_id, "world_id")
+        worlds = []
+        for world in self.list_worlds()["worlds"]:
+            if chosen is not None and world["id"] != chosen:
+                continue
+            entries = [
+                self._entry_card(entry)
+                for entry in self._live_entries(world["id"])  # type: ignore[arg-type]
+            ]
+            worlds.append({**world, "entries": entries})
+        return {"worlds": worlds}
+
     def search(
         self,
         query: str,
@@ -1046,7 +1262,7 @@ class WritingService(CoreService):
 
     def refresh_chunks(self) -> dict[str, int]:
         """Rewrite local keyword chunks from rows already stored. Does not embed."""
-        counts = {"seeds": 0, "works": 0, "sections": 0}
+        counts = {"seeds": 0, "works": 0, "sections": 0, "entries": 0}
         for seed in self.repository.list(writing_seeds, 0, 10_000):
             self._replace_chunk(
                 seed["id"],  # type: ignore[arg-type]
@@ -1068,6 +1284,13 @@ class WritingService(CoreService):
                 self._section_text(section),
             )
             counts["sections"] += 1
+        for entry in self.repository.list(writing_entries, 0, 10_000):
+            self._replace_chunk(
+                entry["id"],  # type: ignore[arg-type]
+                "ENTRY",
+                self._entry_text(entry),
+            )
+            counts["entries"] += 1
         return counts
 
     def index_vectors(self, owner_id: UUID | str) -> dict[str, object]:
@@ -1078,6 +1301,9 @@ class WritingService(CoreService):
         work = self.repository.get(writing_works, identifier)
         if work is not None:
             return self._index_work_vectors(work)
+        entry = self.repository.get(writing_entries, identifier)
+        if entry is not None:
+            return self._index_entry_vectors(entry)
         seed = self.repository.get(writing_seeds, identifier)
         if seed is None:
             raise NotFoundError("Nothing to index")
@@ -1101,6 +1327,14 @@ class WritingService(CoreService):
             self._embed(body, scope, section["id"], "SECTION")  # type: ignore[arg-type]
             count += 1
         return {"embedded": count}
+
+    def _index_entry_vectors(self, entry: dict[str, object]) -> dict[str, object]:
+        text = self._entry_vector_text(entry)
+        if not text:
+            return {"embedded": 0}
+        scope = self._entity_scope(entry["id"])  # type: ignore[arg-type]
+        self._embed(text, scope, entry["id"], "ENTRY")  # type: ignore[arg-type]
+        return {"embedded": 1}
 
     def _embed(self, text: str, scope: Scope, owner_id: UUID, kind: str) -> None:
         if not text.strip() or self.embedder_factory is None:
@@ -1173,6 +1407,112 @@ class WritingService(CoreService):
             if part.strip()
         )
 
+    def _optional_world(self, value: UUID | str | None) -> UUID | None:
+        if value is None or value == "":
+            return None
+        return self._require_world(value)["id"]  # type: ignore[return-value]
+
+    def _optional_person(self, value: UUID | str | None) -> UUID | None:
+        if value is None or value == "":
+            return None
+        person_id = self._required_uuid(value, "person_id")
+        if self.repository.get(people, person_id) is None:
+            raise NotFoundError("Person not found")
+        return person_id
+
+    def _require_world_row(self, world_id: UUID) -> dict[str, object]:
+        row = self.repository.get(writing_worlds, world_id)
+        if row is None:
+            raise NotFoundError("World not found")
+        return row
+
+    def _require_world(self, world_id: UUID | str) -> dict[str, object]:
+        identifier = self._required_uuid(world_id, "world_id")
+        row = self._require_world_row(identifier)
+        entity = self.repository.get(entities, identifier)
+        if entity is None or entity.get("archived_at") is not None:
+            raise NotFoundError("World not found")
+        return row
+
+    def _require_entry(self, entry_id: UUID) -> dict[str, object]:
+        row = self.repository.get(writing_entries, entry_id)
+        entity = self.repository.get(entities, entry_id)
+        if row is None or entity is None or entity.get("archived_at") is not None:
+            raise NotFoundError("Entry not found")
+        return row
+
+    def _require_linkable(self, entity_id: UUID) -> None:
+        if self.repository.get(entities, entity_id) is None:
+            raise NotFoundError("Entity not found")
+        if (
+            self.repository.get(writing_worlds, entity_id) is None
+            and self.repository.get(writing_entries, entity_id) is None
+            and self.repository.get(writing_works, entity_id) is None
+        ):
+            raise ValidationError("Link a work, a world, or an entry")
+
+    def _live_entries(self, world_id: UUID) -> list[dict[str, object]]:
+        rows = []
+        for entry in self.repository.list(writing_entries, 0, 10_000):
+            if entry.get("world_id") != world_id:
+                continue
+            entity = self.repository.get(entities, entry["id"])  # type: ignore[arg-type]
+            if entity is None or entity.get("archived_at") is not None:
+                continue
+            rows.append(entry)
+        rows.sort(key=lambda row: (str(row.get("kind")), str(row.get("name")).casefold()))
+        return rows
+
+    def _entry_text(self, entry: dict[str, object]) -> str:
+        aliases = entry.get("aliases") or []
+        alias_text = " ".join(str(alias) for alias in aliases) if isinstance(aliases, list) else ""
+        return "\n".join(
+            part
+            for part in (
+                str(entry.get("name") or ""),
+                str(entry.get("summary") or ""),
+                alias_text,
+                str(entry.get("body_markdown") or ""),
+            )
+            if part.strip()
+        )
+
+    def _entry_vector_text(self, entry: dict[str, object]) -> str:
+        aliases = entry.get("aliases") or []
+        alias_text = " ".join(str(alias) for alias in aliases) if isinstance(aliases, list) else ""
+        return "\n".join(
+            part
+            for part in (
+                str(entry.get("name") or ""),
+                str(entry.get("summary") or ""),
+                alias_text,
+            )
+            if part.strip()
+        )
+
+    def _world_public(self, world: dict[str, object]) -> dict[str, object]:
+        return {
+            "id": world["id"],
+            "name": world.get("name"),
+            "name_key": world.get("name_key"),
+            "kind": world.get("kind"),
+            "summary": world.get("summary"),
+        }
+
+    def _entry_public(self, entry: dict[str, object]) -> dict[str, object]:
+        return {**self._entry_card(entry), "body_markdown": entry.get("body_markdown") or ""}
+
+    def _entry_card(self, entry: dict[str, object]) -> dict[str, object]:
+        return {
+            "id": entry["id"],
+            "world_id": entry.get("world_id"),
+            "name": entry.get("name"),
+            "kind": entry.get("kind"),
+            "summary": entry.get("summary"),
+            "aliases": list(entry.get("aliases") or []),
+            "person_id": entry.get("person_id"),
+        }
+
     def _work_public(self, work: dict[str, object]) -> dict[str, object]:
         return {
             "id": work["id"],
@@ -1183,6 +1523,7 @@ class WritingService(CoreService):
             "area_id": work.get("area_id"),
             "project_id": work.get("project_id"),
             "embed_prose": work.get("embed_prose", False),
+            "world_id": work.get("world_id"),
         }
 
     def _section_public(self, section: dict[str, object]) -> dict[str, object]:
@@ -1203,6 +1544,20 @@ class WritingService(CoreService):
 
 def snippet_text(body: str) -> str:
     return snippet(body)
+
+
+def _alias_list(value: list[str] | None) -> list[str]:
+    if not value:
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
+def cast_aliases(value: object) -> list[str] | None:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    raise ValidationError("aliases must be a list")
 
 
 def _chunk_kind(kind: str) -> str:

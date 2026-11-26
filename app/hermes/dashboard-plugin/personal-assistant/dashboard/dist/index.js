@@ -4171,6 +4171,12 @@
     const [busy, setBusy] = React.useState(false);
     const [query, setQuery] = React.useState("");
     const [hits, setHits] = React.useState([]);
+    const [bibleWorlds, setBibleWorlds] = React.useState([]);
+    const [bibleWorld, setBibleWorld] = React.useState(null);
+    const [worldName, setWorldName] = React.useState("");
+    const [worldKind, setWorldKind] = React.useState("NOVEL");
+    const [entryName, setEntryName] = React.useState("");
+    const [entryKind, setEntryKind] = React.useState("CHARACTER");
     const keyRef = React.useRef("");
     function say(text, isErr) { setMsg(text); setErr(!!isErr); }
     function loadSeeds(showArchive) {
@@ -4181,6 +4187,12 @@
     function loadWorks() {
       api("/writing/works").then(function (d) { setWorks(d.works || []); }).catch(function (x) { say(x.message, true); });
     }
+    function loadBible() {
+      api("/writing/worlds").then(function (d) { setBibleWorlds(d.worlds || []); }).catch(function (x) { say(x.message, true); });
+    }
+    function openBible(id) {
+      api("/writing/worlds/" + id).then(function (d) { setBibleWorld(d); }).catch(function (x) { say(x.message, true); });
+    }
     function openWork(id) {
       api("/writing/works/" + id).then(function (d) {
         setWork(d);
@@ -4190,7 +4202,7 @@
         setRevisions([]);
       }).catch(function (x) { say(x.message, true); });
     }
-    React.useEffect(function () { loadSeeds(archive); loadWorks(); }, [archive]);
+    React.useEffect(function () { loadSeeds(archive); loadWorks(); loadBible(); }, [archive]);
     function capture(e) {
       e.preventDefault();
       var text = body.trim();
@@ -4271,7 +4283,29 @@
         .then(function (d) { setHits(d.results || []); })
         .catch(function (x) { say(x.message, true); });
     }
-    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"], ["search", "Search"]];
+    function createWorld(e) {
+      e.preventDefault();
+      if (!worldName.trim()) return;
+      post("/writing/worlds", { name: worldName.trim(), kind: worldKind })
+        .then(function (d) { setWorldName(""); say("World created."); loadBible(); openBible(d.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
+    function createEntry(e) {
+      e.preventDefault();
+      if (!bibleWorld || !entryName.trim()) return;
+      var person = (e.target.elements.namedItem("personId") || {}).value || "";
+      var note = (e.target.elements.namedItem("documentId") || {}).value || "";
+      post("/writing/worlds/" + bibleWorld.id + "/entries", {
+        name: entryName.trim(), kind: entryKind, person_id: person || null
+      }).then(function (d) {
+        setEntryName("");
+        var linked = note ? post("/writing/entries/" + d.id + "/documents", { document_id: note }) : Promise.resolve();
+        return linked.then(function () { say("Entry saved."); openBible(bibleWorld.id); });
+      }).catch(function (x) { say(x.message, true); });
+    }
+    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"], ["search", "Search"], ["bible", "Bible"]];
+    var worldKinds = [["NOVEL", "Novel"], ["GAME", "Game"], ["CAMPAIGN", "Campaign"], ["OTHER", "Other"]];
+    var entryKinds = [["CHARACTER", "Character"], ["PLACE", "Place"], ["LORE", "Lore"]];
     var kinds = [["STORY", "Story"], ["ARTICLE", "Article"], ["CAMPAIGN", "Campaign"], ["THREAD", "Thread"]];
     return h("div", { className: "space-y-4" },
       h("div", null,
@@ -4322,6 +4356,36 @@
             h("div", { className: "text-xs text-muted-foreground" }, hit.kind + (hit.status ? " · " + hit.status : "")),
             h("div", { className: "text-sm mt-1" }, hit.snippet));
         })) : h("p", { className: "text-sm text-muted-foreground" }, "No matches.")) : null,
+      pane === "bible" ? h("div", { className: "space-y-3" },
+        h("form", { onSubmit: createWorld, className: "flex gap-2 flex-wrap" },
+          h("input", { className: inputCls, value: worldName, placeholder: "New world",
+            onChange: function (e) { setWorldName(e.target.value); } }),
+          h("select", { className: inputCls, style: { maxWidth: "10rem" }, value: worldKind,
+            onChange: function (e) { setWorldKind(e.target.value); } },
+            worldKinds.map(function (item) { return h("option", { key: item[0], value: item[0] }, item[1]); })),
+          h("button", { className: primaryCls, type: "submit" }, "New world")),
+        bibleWorlds.length ? h("div", { className: "space-y-2" }, bibleWorlds.map(function (item) {
+          return h("button", { key: item.id, type: "button", className: "metis-item", onClick: function () { openBible(item.id); } },
+            h("div", { className: "metis-item-title" }, item.name),
+            h("div", { className: "metis-item-sub" }, item.kind));
+        })) : h("p", { className: "text-sm text-muted-foreground" }, "New world"),
+        bibleWorld ? h("div", { className: "space-y-2" },
+          h("div", { className: "text-sm font-medium" }, bibleWorld.name),
+          (bibleWorld.entries || []).map(function (entry) {
+            return h("div", { key: entry.id, className: "rounded-md border p-3" },
+              h("div", { className: "text-xs text-muted-foreground" }, entry.kind),
+              h("div", { className: "text-sm" }, entry.name),
+              entry.summary ? h("div", { className: "text-sm text-muted-foreground" }, entry.summary) : null);
+          }),
+          h("form", { onSubmit: createEntry, className: "flex gap-2 flex-wrap" },
+            h("input", { className: inputCls, value: entryName, placeholder: "Name",
+              onChange: function (e) { setEntryName(e.target.value); } }),
+            h("select", { className: inputCls, style: { maxWidth: "10rem" }, value: entryKind,
+              onChange: function (e) { setEntryKind(e.target.value); } },
+              entryKinds.map(function (item) { return h("option", { key: item[0], value: item[0] }, item[1]); })),
+            h("input", { className: inputCls, name: "personId", placeholder: "Person id" }),
+            h("input", { className: inputCls, name: "documentId", placeholder: "Note id" }),
+            h("button", { className: btnCls, type: "submit" }, "Add entry"))) : null) : null,
       pane === "desk" ? h("div", { className: "space-y-3" },
         work ? h("div", { className: "space-y-3" },
           h("div", { className: "text-sm font-medium" }, work.title + " · " + work.kind),

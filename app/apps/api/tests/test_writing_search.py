@@ -202,8 +202,8 @@ def test_search_route_and_focus_lens_tool() -> None:
     names = declared_tool_names()
     assert "assistant.writing.search" in names
     assert "assistant.writing.search" in READ_ONLY_TOOL_NAMES
-    assert len(names) == 104
-    assert len(READ_ONLY_TOOL_NAMES) == 41 + 1
+    assert len(names) == 106
+    assert len(READ_ONLY_TOOL_NAMES) == 43
     readonly = {tool.name for tool in asyncio.run(build_server(read_only=True).list_tools())}
     assert "assistant.writing.search" in readonly
 

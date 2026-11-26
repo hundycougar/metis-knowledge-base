@@ -1283,6 +1283,45 @@ def _optional_uuid(body: dict, key: str) -> dict:
     return payload
 
 
+@router.get("/writing/worlds")
+def writing_worlds() -> dict[str, object]:
+    return _run_op("writing_worlds_list", {})
+
+
+@router.post("/writing/worlds")
+def writing_world_create(body: dict) -> dict[str, object]:
+    return _run_op("writing_world_create", body)
+
+
+@router.get("/writing/worlds/{world_id}")
+def writing_world_get(world_id: str) -> dict[str, object]:
+    return _run_op("writing_world_get", {"world_id": _require_uuid(world_id, "world_id")})
+
+
+@router.post("/writing/worlds/{world_id}/archive")
+def writing_world_archive(world_id: str) -> dict[str, object]:
+    return _run_op("writing_world_archive", {"world_id": _require_uuid(world_id, "world_id")})
+
+
+@router.post("/writing/worlds/{world_id}/entries")
+def writing_entry_create(world_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "writing_entry_create",
+        {**body, "world_id": _require_uuid(world_id, "world_id")},
+    )
+
+
+@router.post("/writing/entries/{entry_id}/documents")
+def writing_document_link(entry_id: str, body: dict) -> dict[str, object]:
+    return _run_op(
+        "writing_document_link",
+        {
+            "entity_id": _require_uuid(entry_id, "entry_id"),
+            "document_id": _require_uuid(body.get("document_id"), "document_id"),
+        },
+    )
+
+
 @router.get("/writing/search")
 def writing_search(q: str = "", scope: str = "") -> dict[str, object]:
     """Keyword snippets across seeds, works, sections, and cut scenes."""

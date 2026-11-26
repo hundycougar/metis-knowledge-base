@@ -412,6 +412,7 @@ class WritingWorkRequest(BaseModel):
     scope: Literal["PERSONAL", "WORK", "SHARED"] = "PERSONAL"
     status: Literal["SEED", "PLANNING", "DRAFTING", "REVISING", "PARKED", "DONE"] = "PLANNING"
     embed_prose: bool = False
+    world_id: UUID | None = None
 
 
 class WritingWorkUpdate(BaseModel):
@@ -421,6 +422,28 @@ class WritingWorkUpdate(BaseModel):
     scope: Literal["PERSONAL", "WORK", "SHARED"] | None = None
     status: Literal["SEED", "PLANNING", "DRAFTING", "REVISING", "PARKED", "DONE"] | None = None
     embed_prose: bool | None = None
+    world_id: UUID | None = None
+
+
+class WritingWorldRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    kind: Literal["NOVEL", "GAME", "CAMPAIGN", "OTHER"] = "NOVEL"
+    summary: str | None = None
+    scope: Literal["PERSONAL", "WORK", "SHARED"] = "PERSONAL"
+
+
+class WritingEntryRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    kind: Literal["CHARACTER", "PLACE", "LORE"]
+    summary: str | None = None
+    body_markdown: str = ""
+    aliases: list[str] = Field(default_factory=list)
+    person_id: UUID | None = None
+    scope: Literal["PERSONAL", "WORK", "SHARED"] | None = None
+
+
+class WritingDocumentLinkRequest(BaseModel):
+    document_id: UUID
 
 
 class WritingSectionRequest(BaseModel):
@@ -428,6 +451,7 @@ class WritingSectionRequest(BaseModel):
     body_markdown: str = ""
     synopsis: str = ""
     pov: str = ""
+    pov_entry_id: UUID | None = None
 
 
 class WritingSectionUpdate(BaseModel):
@@ -815,6 +839,100 @@ def search_writing(
         raise _translate_error(error) from error
 
 
+@router.get("/writing/worlds", tags=["writing"])
+def list_writing_worlds(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
+    """Active worlds. The bible starts empty."""
+    return _writing(service).list_worlds()
+
+
+@router.post("/writing/worlds", status_code=status.HTTP_201_CREATED, tags=["writing"])
+def create_writing_world(
+    request: WritingWorldRequest, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).create_world(
+            request.name, kind=request.kind, summary=request.summary, scope=request.scope
+        )
+    except (ValidationError, ConflictError) as error:
+        raise _translate_error(error) from error
+
+
+@router.get("/writing/worlds/{world_id}", tags=["writing"])
+def get_writing_world(
+    world_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).get_world(world_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/writing/worlds/{world_id}", tags=["writing"])
+def delete_writing_world(world_id: UUID) -> None:
+    """Worlds are archived. This route refuses a hard delete."""
+    raise HTTPException(
+        status.HTTP_405_METHOD_NOT_ALLOWED,
+        f"World {world_id} is archived, not deleted",
+    )
+
+
+@router.post("/writing/worlds/{world_id}/archive", tags=["writing"])
+def archive_writing_world(
+    world_id: UUID, service: CoreService = Depends(get_core_service)
+) -> dict[str, object]:
+    try:
+        return _writing(service).archive_world(world_id)
+    except NotFoundError as error:
+        raise _translate_error(error) from error
+
+
+@router.post(
+    "/writing/worlds/{world_id}/entries",
+    status_code=status.HTTP_201_CREATED,
+    tags=["writing"],
+)
+def create_writing_entry(
+    world_id: UUID,
+    request: WritingEntryRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    try:
+        return _writing(service).create_entry(
+            world_id,
+            kind=request.kind,
+            name=request.name,
+            summary=request.summary,
+            body_markdown=request.body_markdown,
+            aliases=request.aliases,
+            person_id=request.person_id,
+            scope=request.scope,
+        )
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
+@router.delete("/writing/entries/{entry_id}", tags=["writing"])
+def delete_writing_entry(entry_id: UUID) -> None:
+    """Entries are archived. This route refuses a hard delete."""
+    raise HTTPException(
+        status.HTTP_405_METHOD_NOT_ALLOWED,
+        f"Entry {entry_id} is archived, not deleted",
+    )
+
+
+@router.post("/writing/entries/{entry_id}/documents", tags=["writing"])
+def link_writing_document(
+    entry_id: UUID,
+    request: WritingDocumentLinkRequest,
+    service: CoreService = Depends(get_core_service),
+) -> dict[str, object]:
+    """Link a note. The note body stays on the knowledge document."""
+    try:
+        return _writing(service).link_document(entry_id, request.document_id)
+    except (NotFoundError, ValidationError) as error:
+        raise _translate_error(error) from error
+
+
 @router.get("/writing/works", tags=["writing"])
 def list_writing_works(service: CoreService = Depends(get_core_service)) -> dict[str, object]:
     return _writing(service).list_works()
@@ -832,6 +950,7 @@ def create_writing_work(
             scope=request.scope,
             status=request.status,
             embed_prose=request.embed_prose,
+            world_id=request.world_id,
         )
     except (NotFoundError, ValidationError) as error:
         raise _translate_error(error) from error

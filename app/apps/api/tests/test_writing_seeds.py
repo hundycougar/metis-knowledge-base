@@ -317,8 +317,8 @@ def _structured(result: object) -> dict[str, object]:
 def test_writing_seed_tools_register_for_full_and_focus_lens_tokens() -> None:
     names = declared_tool_names()
     assert _READS | _WRITES <= names
-    assert len(names) == 104
-    assert len(READ_ONLY_TOOL_NAMES) == 42
+    assert len(names) == 106
+    assert len(READ_ONLY_TOOL_NAMES) == 43
     assert _READS <= READ_ONLY_TOOL_NAMES
     assert _WRITES.isdisjoint(READ_ONLY_TOOL_NAMES)
 
