@@ -1,8 +1,7 @@
-"""Writing greenhouse, slice A: the seed inbox.
+"""Writing greenhouse: seeds, works, sections, and keyword search.
 
-A seed is one captured sentence. The same idempotency key returns the existing
-row and does not change its body. Archive sets ``archived_at``. Nothing here
-deletes a row, promotes a seed, or calls a model.
+Archive sets ``archived_at``. Search reads local chunks and does not call a model.
+Vectors are a separate, explicit step.
 """
 
 from __future__ import annotations
@@ -10,9 +9,9 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from hashlib import sha256
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, text
 from sqlalchemy.sql.schema import Column, Table
 
 from personal_assistant_api.core import (
@@ -27,6 +26,7 @@ from personal_assistant_api.core import (
     inbox_items,
     metadata,
 )
+from personal_assistant_api.embeddings import ProviderPolicy
 
 _SOURCES = frozenset({"UI", "MCP", "DAILY", "INBOX"})
 _STATUSES = frozenset({"OPEN", "PROMOTED", "ARCHIVED"})
@@ -95,6 +95,24 @@ writing_revisions = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("created_by", Text, nullable=False),
 )
+writing_chunks = Table(
+    "writing_chunks",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("owner_entity_id", UUID_TYPE, ForeignKey("entities.id"), nullable=False),
+    Column("owner_kind", Text, nullable=False),
+    Column("chunk_index", Integer, nullable=False),
+    Column("content", Text, nullable=False),
+)
+writing_chunk_embeddings = Table(
+    "writing_chunk_embeddings",
+    metadata,
+    Column("chunk_id", UUID_TYPE, ForeignKey("writing_chunks.id"), primary_key=True),
+    Column("model", Text, primary_key=True),
+    Column("embedding", Text, nullable=False),
+)
+_CHUNK_KINDS = frozenset({"SEED", "SECTION", "SYNOPSIS"})
+_SEARCH_SNIPPET = 320
 
 _ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 _RANK_MAX = 48
@@ -223,8 +241,16 @@ def snippet(body: str) -> str:
 
 
 class WritingService(CoreService):
-    def __init__(self, repository, actor: AuditActor | None = None) -> None:
+    def __init__(
+        self,
+        repository,
+        actor: AuditActor | None = None,
+        embedder_factory=None,
+        provider_policy=None,
+    ) -> None:
         super().__init__(repository, actor=actor or AuditActor("USER", "owner"))
+        self.embedder_factory = embedder_factory
+        self.provider_policy = provider_policy
 
     def capture(
         self,
@@ -269,6 +295,7 @@ class WritingService(CoreService):
         }
         self.repository.insert(writing_seeds, row)
         self._audit(entity_id, "writing_seed.captured", row)
+        self._replace_chunk(entity_id, "SEED", text)
         return {**self._public(row), "duplicate": False}
 
     def capture_inbox_item(self, inbox_item_id: UUID | str) -> dict[str, object]:
@@ -421,6 +448,7 @@ class WritingService(CoreService):
         }
         self.repository.insert(writing_works, row)
         self._audit(entity_id, "writing_work.created", row)
+        self._replace_chunk(entity_id, "SYNOPSIS", self._work_text(row))
         return self._work_public(row)
 
     def list_works(self) -> dict[str, object]:
@@ -490,6 +518,7 @@ class WritingService(CoreService):
             values["updated_at"] = datetime.now(UTC)
             self.repository.update(writing_works, identifier, values)
         updated = self._require_work(identifier)
+        self._replace_chunk(identifier, "SYNOPSIS", self._work_text(updated))
         self._audit(identifier, "writing_work.updated", self._work_public(updated), work)
         return self._work_public(updated)
 
@@ -542,6 +571,7 @@ class WritingService(CoreService):
             "updated_at": now,
         }
         self.repository.insert(writing_sections, row)
+        self._replace_chunk(entity_id, "SECTION", self._section_text(row))
         if body:
             self._insert_revision(
                 {**row, "body_markdown": "", "body_hash": _body_hash(""), "status": "IDEA"},
@@ -585,6 +615,7 @@ class WritingService(CoreService):
         self.repository.update(writing_sections, section["id"], values)  # type: ignore[arg-type]
         self._touch_entity(section["id"])  # type: ignore[arg-type]
         updated = self._require_section(section["id"])  # type: ignore[arg-type]
+        self._replace_chunk(section["id"], "SECTION", self._section_text(updated))  # type: ignore[arg-type]
         self._audit(
             section["id"],  # type: ignore[arg-type]
             "writing_section.saved",
@@ -738,6 +769,7 @@ class WritingService(CoreService):
             },
         )
         updated = self._require_section(section["id"])  # type: ignore[arg-type]
+        self._replace_chunk(section["id"], "SECTION", self._section_text(updated))  # type: ignore[arg-type]
         self._audit(
             section["id"],  # type: ignore[arg-type]
             "writing_section.restored",
@@ -918,6 +950,229 @@ class WritingService(CoreService):
             },
         )
 
+    def search(
+        self,
+        query: str,
+        *,
+        kinds: list[str] | None = None,
+        scope: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, object]:
+        """Keyword search over local chunks. Does not call the embedder."""
+        terms = [term for term in query.lower().split() if term]
+        if not terms:
+            return {"results": []}
+        wanted = {_chunk_kind(kind) for kind in kinds} if kinds else None
+        scope_name = scope.strip().upper() if scope else None
+        session = getattr(self.repository, "session", None)
+        if session is not None:
+            return self._search_sql(query, wanted, scope_name, limit)
+        hits: list[dict[str, object]] = []
+        for chunk in self.repository.list(writing_chunks, 0, 10_000):
+            if wanted is not None and chunk.get("owner_kind") not in wanted:
+                continue
+            content = str(chunk.get("content") or "")
+            if not any(term in content.lower() for term in terms):
+                continue
+            entity = self.repository.get(entities, chunk["owner_entity_id"])
+            if entity is None or entity.get("archived_at") is not None:
+                continue
+            if scope_name is not None and str(entity.get("scope")) != scope_name:
+                continue
+            kind = str(chunk.get("owner_kind") or "").lower()
+            status = None
+            if kind == "section":
+                section = self.repository.get(writing_sections, chunk["owner_entity_id"])
+                status = None if section is None else section.get("status")
+            hits.append(
+                {
+                    "kind": kind,
+                    "owner_id": chunk["owner_entity_id"],
+                    "snippet": _search_snippet(content),
+                    "status": status,
+                }
+            )
+            if len(hits) >= limit:
+                break
+        return {"results": hits}
+
+    def _search_sql(
+        self,
+        query: str,
+        wanted: set[str] | None,
+        scope_name: str | None,
+        limit: int,
+    ) -> dict[str, object]:
+        params: dict[str, object] = {"query": query, "limit": limit, "scope": scope_name}
+        kind_sql = ""
+        if wanted:
+            names = []
+            for index, kind in enumerate(sorted(wanted)):
+                key = f"kind{index}"
+                names.append(f":{key}")
+                params[key] = kind
+            kind_sql = f" AND c.owner_kind IN ({', '.join(names)})"
+        statement = text(
+            """
+            WITH q AS (
+                SELECT replace(plainto_tsquery('english', :query)::text, ' & ', ' | ')::tsquery
+                       AS terms
+            )
+            SELECT c.owner_entity_id, c.owner_kind, c.content, s.status
+            FROM q, writing_chunks AS c
+            JOIN entities AS e ON e.id = c.owner_entity_id
+            LEFT JOIN writing_sections AS s ON s.id = c.owner_entity_id
+            WHERE e.archived_at IS NULL
+              AND c.search_vector @@ q.terms
+              AND (CAST(:scope AS text) IS NULL OR e.scope = :scope)
+            """
+            + kind_sql
+            + """
+            ORDER BY ts_rank(c.search_vector, q.terms, 32) DESC, c.id
+            LIMIT :limit
+            """
+        )
+        hits = []
+        for row in self.repository.session.execute(statement, params).mappings():
+            hits.append(
+                {
+                    "kind": str(row["owner_kind"]).lower(),
+                    "owner_id": row["owner_entity_id"],
+                    "snippet": _search_snippet(str(row["content"] or "")),
+                    "status": row["status"],
+                }
+            )
+        return {"results": hits}
+
+    def refresh_chunks(self) -> dict[str, int]:
+        """Rewrite local keyword chunks from rows already stored. Does not embed."""
+        counts = {"seeds": 0, "works": 0, "sections": 0}
+        for seed in self.repository.list(writing_seeds, 0, 10_000):
+            self._replace_chunk(
+                seed["id"],  # type: ignore[arg-type]
+                "SEED",
+                str(seed.get("body") or ""),
+            )
+            counts["seeds"] += 1
+        for work in self.repository.list(writing_works, 0, 10_000):
+            self._replace_chunk(
+                work["id"],  # type: ignore[arg-type]
+                "SYNOPSIS",
+                self._work_text(work),
+            )
+            counts["works"] += 1
+        for section in self.repository.list(writing_sections, 0, 10_000):
+            self._replace_chunk(
+                section["id"],  # type: ignore[arg-type]
+                "SECTION",
+                self._section_text(section),
+            )
+            counts["sections"] += 1
+        return counts
+
+    def index_vectors(self, owner_id: UUID | str) -> dict[str, object]:
+        """Embed a seed or a work synopsis. Section prose only when opted in."""
+        if self.embedder_factory is None:
+            return {"embedded": 0}
+        identifier = self._required_uuid(owner_id, "owner_id")
+        work = self.repository.get(writing_works, identifier)
+        if work is not None:
+            return self._index_work_vectors(work)
+        seed = self.repository.get(writing_seeds, identifier)
+        if seed is None:
+            raise NotFoundError("Nothing to index")
+        scope = self._entity_scope(identifier)
+        self._embed(str(seed.get("body") or ""), scope, identifier, "SEED")
+        return {"embedded": 1}
+
+    def _index_work_vectors(self, work: dict[str, object]) -> dict[str, object]:
+        scope = self._entity_scope(work["id"])  # type: ignore[arg-type]
+        count = 0
+        synopsis = str(work.get("synopsis") or "").strip()
+        if synopsis:
+            self._embed(synopsis, scope, work["id"], "SYNOPSIS")  # type: ignore[arg-type]
+            count += 1
+        if not work.get("embed_prose"):
+            return {"embedded": count}
+        for section in self._sections(work["id"]):  # type: ignore[arg-type]
+            body = str(section.get("body_markdown") or "").strip()
+            if not body:
+                continue
+            self._embed(body, scope, section["id"], "SECTION")  # type: ignore[arg-type]
+            count += 1
+        return {"embedded": count}
+
+    def _embed(self, text: str, scope: Scope, owner_id: UUID, kind: str) -> None:
+        if not text.strip() or self.embedder_factory is None:
+            return
+        embedder = self.embedder_factory()
+        policy = self.provider_policy or ProviderPolicy.openai_text_embedding_3_small()
+        policy.assert_allowed(scope, embedder.provider, embedder.model)
+        vector = embedder.embed(text)
+        self._store_embedding(owner_id, kind, str(embedder.model), vector)
+
+    def _store_embedding(self, owner_id: UUID, kind: str, model: str, vector: list[float]) -> None:
+        session = getattr(self.repository, "session", None)
+        if session is None:
+            return
+        chunks = [
+            chunk
+            for chunk in self.repository.list(writing_chunks, 0, 10_000)
+            if chunk.get("owner_entity_id") == owner_id and chunk.get("owner_kind") == kind
+        ]
+        if not chunks:
+            return
+        literal = "[" + ",".join(str(float(value)) for value in vector) + "]"
+        session.execute(
+            text(
+                """
+                INSERT INTO writing_chunk_embeddings (chunk_id, model, embedding)
+                VALUES (:id, :model, CAST(:embedding AS vector))
+                ON CONFLICT (chunk_id, model) DO UPDATE
+                SET embedding = EXCLUDED.embedding, created_at = now()
+                """
+            ),
+            {"id": chunks[0]["id"], "model": model, "embedding": literal},
+        )
+
+    def _replace_chunk(self, owner_id: UUID, kind: str, content: str) -> None:
+        if kind not in _CHUNK_KINDS:
+            raise ValidationError("Unknown writing chunk kind")
+        self.repository.delete_matching(
+            writing_chunks, {"owner_entity_id": owner_id, "owner_kind": kind}
+        )
+        text = content.strip()
+        if not text:
+            return
+        self.repository.insert(
+            writing_chunks,
+            {
+                "id": uuid4(),
+                "owner_entity_id": owner_id,
+                "owner_kind": kind,
+                "chunk_index": 0,
+                "content": text,
+            },
+        )
+
+    def _work_text(self, work: dict[str, object]) -> str:
+        return "\n".join(
+            part
+            for part in (str(work.get("title") or ""), str(work.get("synopsis") or ""))
+            if part.strip()
+        )
+
+    def _section_text(self, section: dict[str, object]) -> str:
+        return "\n".join(
+            part
+            for part in (
+                str(section.get("title") or ""),
+                str(section.get("synopsis") or ""),
+                str(section.get("body_markdown") or ""),
+            )
+            if part.strip()
+        )
+
     def _work_public(self, work: dict[str, object]) -> dict[str, object]:
         return {
             "id": work["id"],
@@ -948,3 +1203,17 @@ class WritingService(CoreService):
 
 def snippet_text(body: str) -> str:
     return snippet(body)
+
+
+def _chunk_kind(kind: str) -> str:
+    name = kind.strip().upper()
+    if name not in _CHUNK_KINDS:
+        raise ValidationError("Unknown writing chunk kind")
+    return name
+
+
+def _search_snippet(content: str) -> str:
+    collapsed = " ".join(content.split())
+    if len(collapsed) <= _SEARCH_SNIPPET:
+        return collapsed
+    return collapsed[: _SEARCH_SNIPPET - 1].rstrip() + "…"

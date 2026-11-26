@@ -155,6 +155,7 @@ _TOOL_NAMES = {
     "assistant.writing.section.save",
     "assistant.writing.section.move",
     "assistant.writing.restore",
+    "assistant.writing.search",
 }
 _MAX_RESULT_LIMIT = 100
 RETRIEVE_MIN_EDGE_CONFIDENCE = 0.7
@@ -203,6 +204,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "assistant.person.dossier",
         "assistant.writing.seeds",
         "assistant.writing.works",
+        "assistant.writing.search",
     }
 )
 
@@ -872,6 +874,12 @@ class ApplicationMcpToolService:
         return cast(
             dict[str, object],
             _json_safe(self._writing().restore_revision(revision_id)),
+        )
+
+    def writing_search(self, query: str, scope: str | None, limit: int) -> dict[str, object]:
+        return cast(
+            dict[str, object],
+            _json_safe(self._writing().search(query, scope=scope, limit=limit)),
         )
 
     def writing_capture(self, values: dict[str, object]) -> dict[str, object]:
@@ -3613,6 +3621,18 @@ def build_server(
         """Put a revision back. The current body is snapshotted first."""
         _parse_identifier(revision_id, "revision_id")
         return call_service(lambda service: service.writing_restore(revision_id))
+
+    @tool(name="assistant.writing.search")
+    def writing_search(
+        query: str, scope: str | None = None, limit: int = 20
+    ) -> dict[str, object]:
+        """Search seeds, works, sections, and cut scenes. Snippets only."""
+        _validate_text(query, "query", maximum_length=500)
+        if scope is not None:
+            _validate_text(scope, "scope", maximum_length=20)
+        if isinstance(limit, bool) or not 1 <= limit <= 50:
+            raise ValidationError("limit must be an integer between 1 and 50")
+        return call_service(lambda service: service.writing_search(query, scope, limit))
 
     @tool(name="assistant.note.index")
     def note_index(document_type: str | None = None, limit: int = 100) -> dict[str, object]:

@@ -124,6 +124,7 @@ def test_mcp_server_declares_only_the_phase_four_tool_allowlist() -> None:
         "assistant.writing.section.save",
         "assistant.writing.section.move",
         "assistant.writing.restore",
+        "assistant.writing.search",
     }
     server = build_server()
 

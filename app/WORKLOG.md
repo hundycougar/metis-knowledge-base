@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-25 — Cursor Grok — Writing search
+
+- Why: James said "Start slice C, writing search" after slice B deployed.
+- Now: Migration `0045_writing_search`. Keyword search over seeds, work synopses, sections, and cut scenes. Chunks are written on save. `index_vectors` embeds seeds and work synopses, and section prose only when `embed_prose` is on. The embedding worker is unchanged. Search does not call the embedder. Full MCP count 104. Focus lens 42. `assistant.writing.search` returns snippets.
+- Evidence: failing tests committed first (`858be16`). `uv run python -m pytest` in `app/apps/api`: before, 4 failed, 717 passed, 11 skipped; after, 4 failed, 726 passed, 11 skipped. The same four failures remain. `node --check` on `dist/index.js` passed. Ruff is clean on `writing_service.py`, `api.py`, and `tests/test_writing_search.py`.
+- Loose ends: do not merge or deploy. Chunk and vector backfill are opt-in, not part of the migration. No bible, outline, continuity, or AI.
+
 ## 2026-11-25 — Cursor Grok — Writing works and sections
 
 - Why: James said "keep going" after slice A deployed. Slice B only.
