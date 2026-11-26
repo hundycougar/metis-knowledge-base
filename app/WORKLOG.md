@@ -6,6 +6,13 @@ or by James. Keep entries short: what changed, why, evidence, and loose ends. Pr
 
 Format: `## YYYY-MM-DD — <agent> — <topic>`
 
+## 2026-11-26 — Cursor Grok — Outline board
+
+- Why: James said "keep going" for slice E after the bible deployed.
+- Now: A Board view of scene cards (title, synopsis, POV, status). Move earlier and move later post the loaded rank to the existing section move. Cut uses the existing cut route. No migration. No new MCP tools. Full count stays 106. Focus lens stays 43. Section prose is not on the card.
+- Evidence: failing tests committed first (`fadba5c`). `uv run python -m pytest` in `app/apps/api`: before, 4 failed, 734 passed, 11 skipped; after, 4 failed, 737 passed, 11 skipped. The same four failures remain. `node dist/test-writing-board.js` passed. `node --check` on `dist/index.js` passed.
+- Loose ends: do not merge or deploy. No continuity, timeline, or AI. `0047` stays unused for this slice.
+
 ## 2026-11-26 — Cursor Grok — Story bible
 
 - Why: James said "do it" for slice D after search deployed.

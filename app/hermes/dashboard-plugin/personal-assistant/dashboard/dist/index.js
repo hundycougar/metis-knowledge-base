@@ -4202,6 +4202,25 @@
         setRevisions([]);
       }).catch(function (x) { say(x.message, true); });
     }
+    function openBoard(id) {
+      api("/writing/works/" + id).then(function (d) {
+        setWork(d);
+        setPane("board");
+      }).catch(function (x) { say(x.message, true); });
+    }
+    function moveCard(item, neighbor, later) {
+      var body = { expected_rank: item.rank };
+      if (later) body.after_id = neighbor.id;
+      else body.before_id = neighbor.id;
+      post("/writing/sections/" + item.id + "/move", body)
+        .then(function () { say("Moved."); if (work) openBoard(work.id); })
+        .catch(function (x) { say(x.message, true); if (work) openBoard(work.id); });
+    }
+    function cutCard(id) {
+      post("/writing/sections/" + id + "/cut", {})
+        .then(function () { say("Cut. The scene is in the archive."); if (work) openBoard(work.id); })
+        .catch(function (x) { say(x.message, true); });
+    }
     React.useEffect(function () { loadSeeds(archive); loadWorks(); loadBible(); }, [archive]);
     function capture(e) {
       e.preventDefault();
@@ -4303,7 +4322,7 @@
         return linked.then(function () { say("Entry saved."); openBible(bibleWorld.id); });
       }).catch(function (x) { say(x.message, true); });
     }
-    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"], ["search", "Search"], ["bible", "Bible"]];
+    var chips = [["inbox", "Inbox"], ["works", "Works"], ["desk", "Desk"], ["board", "Board"], ["search", "Search"], ["bible", "Bible"]];
     var worldKinds = [["NOVEL", "Novel"], ["GAME", "Game"], ["CAMPAIGN", "Campaign"], ["OTHER", "Other"]];
     var entryKinds = [["CHARACTER", "Character"], ["PLACE", "Place"], ["LORE", "Lore"]];
     var kinds = [["STORY", "Story"], ["ARTICLE", "Article"], ["CAMPAIGN", "Campaign"], ["THREAD", "Thread"]];
@@ -4356,6 +4375,24 @@
             h("div", { className: "text-xs text-muted-foreground" }, hit.kind + (hit.status ? " · " + hit.status : "")),
             h("div", { className: "text-sm mt-1" }, hit.snippet));
         })) : h("p", { className: "text-sm text-muted-foreground" }, "No matches.")) : null,
+      pane === "board" ? h("div", { className: "space-y-3" },
+        works.length ? h("div", { className: "space-y-1" }, works.map(function (item) {
+          return h("div", { key: item.id, className: "flex items-center justify-between gap-2" },
+            h("button", { type: "button", className: "metis-item", onClick: function () { openBoard(item.id); } }, item.title),
+            h("span", { className: "text-xs text-muted-foreground" }, item.kind + " · " + item.status));
+        })) : h("p", { className: "text-sm text-muted-foreground" }, "No works yet."),
+        work && work.sections ? h("div", { className: "space-y-2" }, (work.sections || []).slice().sort(function (a, b) {
+          return String(a.rank).localeCompare(String(b.rank));
+        }).map(function (item, index, list) {
+          return h("div", { key: item.id, className: "metis-board-card rounded-md border p-3 space-y-1" },
+            h("div", { className: "metis-item-title" }, item.title || "Untitled"),
+            item.synopsis ? h("div", { className: "text-sm" }, item.synopsis) : null,
+            h("div", { className: "text-xs text-muted-foreground" }, (item.pov || "No POV") + " · " + item.status),
+            h("div", { className: "flex gap-2 flex-wrap" },
+              index > 0 ? h("button", { className: btnCls, type: "button", onClick: function () { moveCard(item, list[index - 1], false); } }, "Earlier") : null,
+              index < list.length - 1 ? h("button", { className: btnCls, type: "button", onClick: function () { moveCard(item, list[index + 1], true); } }, "Later") : null,
+              h("button", { className: btnCls, type: "button", onClick: function () { cutCard(item.id); } }, "Cut")));
+        })) : null) : null,
       pane === "bible" ? h("div", { className: "space-y-3" },
         h("form", { onSubmit: createWorld, className: "flex gap-2 flex-wrap" },
           h("input", { className: inputCls, value: worldName, placeholder: "New world",
